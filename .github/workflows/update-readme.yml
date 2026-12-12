@@ -137,8 +137,8 @@ jobs:
                   if sub:
                       lines.append(f'### 📂 {sub.upper()} ({len(sub_groups[sub])})')
                       lines.append('')
-                  lines.append('| # | Preview | Template |')
-                  lines.append('| --- | :---: | --- |')
+                  lines.append('| # | Preview | Template | Actions |')
+                  lines.append('| --- | :---: | --- | :---: |')
                   for idx, rel in enumerate(sub_groups[sub], 1):
                       enc_path = '/'.join(urllib.parse.quote(p) for p in rel.split('/'))
                       label = os.path.basename(rel)[:-5].replace('_', ' ')
@@ -153,7 +153,10 @@ jobs:
                           thumb_cell = ext_link(live_url, thumb_img)
                       else:
                           thumb_cell = '—'
-                      lines.append(f'| {idx} | {thumb_cell} | {preview_link} |')
+                      edit_link = f'<a href="https://github.com/vinaydm416/html-2-vid/edit/main/{enc_path}" target="_blank" rel="noopener noreferrer" title="Edit / Rename">✏️</a>'
+                      delete_link = f'<a href="https://github.com/vinaydm416/html-2-vid/delete/main/{enc_path}" target="_blank" rel="noopener noreferrer" title="Delete">🗑️</a>'
+                      actions_cell = f'{edit_link} {delete_link}'
+                      lines.append(f'| {idx} | {thumb_cell} | {preview_link} | {actions_cell} |')
                   lines.append('')
               lines.append('</details>')
               lines.append('')
