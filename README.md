@@ -1,6 +1,6 @@
 # 🎬 HTML-2-VIDEOS Studio
 
-![Total Templates](https://img.shields.io/badge/Total%20Templates-378-purple?style=for-the-badge) ![Total Categories](https://img.shields.io/badge/Total%20Categories-13-orange?style=for-the-badge) ![Last Updated](https://img.shields.io/badge/Last%20Updated-2026--12--12-teal?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-vid/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-vid/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a> ![Repo Visits](https://komarev.com/ghpvc/?username=vinaydm416&label=Repo%20Visits&color=0e75b6&style=for-the-badge)
+![Total Templates](https://img.shields.io/badge/Total%20Templates-380-purple?style=for-the-badge) ![Total Categories](https://img.shields.io/badge/Total%20Categories-13-orange?style=for-the-badge) ![Last Updated](https://img.shields.io/badge/Last%20Updated-2026--12--12-teal?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-vid/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-vid/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a> ![Repo Visits](https://komarev.com/ghpvc/?username=vinaydm416&label=Repo%20Visits&color=0e75b6&style=for-the-badge)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/vinaydm416/html-2-vid/output/github-contribution-grid-snake-dark.svg" />
@@ -8,10 +8,10 @@
   <img alt="github contribution grid snake animation" src="https://raw.githubusercontent.com/vinaydm416/html-2-vid/output/github-contribution-grid-snake-dark.svg" />
 </picture>
 
-**Total Templates: 378**
+**Total Templates: 380**
 
 ```text
-📦 html-2-vid (378 templates)
+📦 html-2-vid (380 templates)
 ├── 🌐 3D WEBSITES/ (20)
 ├── 🤖 AI_AND_TECH/ (69)
 ├── 📁 EDITORIAL_AND_DESIGN/ (22)
@@ -20,7 +20,7 @@
 ├── 📁 MOTION_REELS/ (41)
 ├── 📁 NATURE_AND_SCENES/ (36)
 ├── 📁 PRODUCTIVITY_AND_BOOKS/ (8)
-├── 📁 PSYCHOLOGY/ (7)
+├── 📁 PSYCHOLOGY/ (9)
 ├── 📁 SCIENCE_AND_ENGINEERING/ (45)
 ├── 📁 SCIENCE_AND_PHYSICS/ (44)
 ├── 📁 SELF_HELP_AND_BOOKS/ (25)
@@ -346,17 +346,19 @@
 ---
 
 <details>
-<summary>📁 <strong>PSYCHOLOGY</strong> (7)</summary>
+<summary>📁 <strong>PSYCHOLOGY</strong> (9)</summary>
 
 | # | Preview | Template |
 | --- | :---: | --- |
 | 1 | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/Skewed%20Grid%20Matrix%20Brackets%20%E2%80%94%204%20Cognitive%20Traps.html" target="_blank" rel="noopener noreferrer"><img src="https://raw.githubusercontent.com/vinaydm416/html-2-vid/main/assets/previews/PSYCHOLOGY/Skewed%20Grid%20Matrix%20Brackets%20%E2%80%94%204%20Cognitive%20Traps.html.jpg" width="140" alt="Skewed Grid Matrix Brackets — 4 Cognitive Traps" /></a> | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/Skewed%20Grid%20Matrix%20Brackets%20%E2%80%94%204%20Cognitive%20Traps.html" target="_blank" rel="noopener noreferrer">▶ Skewed Grid Matrix Brackets — 4 Cognitive Traps</a> |
 | 2 | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/earworm_musical_loops_motion_graphics_reel.html" target="_blank" rel="noopener noreferrer"><img src="https://raw.githubusercontent.com/vinaydm416/html-2-vid/main/assets/previews/PSYCHOLOGY/earworm_musical_loops_motion_graphics_reel.html.jpg" width="140" alt="earworm musical loops motion graphics reel" /></a> | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/earworm_musical_loops_motion_graphics_reel.html" target="_blank" rel="noopener noreferrer">▶ earworm musical loops motion graphics reel</a> |
-| 3 | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/phantom_vibration_syndrome_motion_preview.html" target="_blank" rel="noopener noreferrer"><img src="https://raw.githubusercontent.com/vinaydm416/html-2-vid/main/assets/previews/PSYCHOLOGY/phantom_vibration_syndrome_motion_preview.html.jpg" width="140" alt="phantom vibration syndrome motion preview" /></a> | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/phantom_vibration_syndrome_motion_preview.html" target="_blank" rel="noopener noreferrer">▶ phantom vibration syndrome motion preview</a> |
-| 4 | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/procrastination_motion_graphics_reel.html" target="_blank" rel="noopener noreferrer"><img src="https://raw.githubusercontent.com/vinaydm416/html-2-vid/main/assets/previews/PSYCHOLOGY/procrastination_motion_graphics_reel.html.jpg" width="140" alt="procrastination motion graphics reel" /></a> | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/procrastination_motion_graphics_reel.html" target="_blank" rel="noopener noreferrer">▶ procrastination motion graphics reel</a> |
-| 5 | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/why_do_we_keep_checking_our_phones.html" target="_blank" rel="noopener noreferrer"><img src="https://raw.githubusercontent.com/vinaydm416/html-2-vid/main/assets/previews/PSYCHOLOGY/why_do_we_keep_checking_our_phones.html.jpg" width="140" alt="why do we keep checking our phones" /></a> | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/why_do_we_keep_checking_our_phones.html" target="_blank" rel="noopener noreferrer">▶ why do we keep checking our phones</a> |
-| 6 | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/why_do_we_see_our_faces_differently_in_mirrors.html" target="_blank" rel="noopener noreferrer"><img src="https://raw.githubusercontent.com/vinaydm416/html-2-vid/main/assets/previews/PSYCHOLOGY/why_do_we_see_our_faces_differently_in_mirrors.html.jpg" width="140" alt="why do we see our faces differently in mirrors" /></a> | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/why_do_we_see_our_faces_differently_in_mirrors.html" target="_blank" rel="noopener noreferrer">▶ why do we see our faces differently in mirrors</a> |
-| 7 | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/why_does_time_feel_faster_when_you_re_having_fun.html" target="_blank" rel="noopener noreferrer"><img src="https://raw.githubusercontent.com/vinaydm416/html-2-vid/main/assets/previews/PSYCHOLOGY/why_does_time_feel_faster_when_you_re_having_fun.html.jpg" width="140" alt="why does time feel faster when you re having fun" /></a> | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/why_does_time_feel_faster_when_you_re_having_fun.html" target="_blank" rel="noopener noreferrer">▶ why does time feel faster when you re having fun</a> |
+| 3 | — | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/pareto_s_law_60s_canvas_preview.html" target="_blank" rel="noopener noreferrer">▶ pareto s law 60s canvas preview</a> |
+| 4 | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/phantom_vibration_syndrome_motion_preview.html" target="_blank" rel="noopener noreferrer"><img src="https://raw.githubusercontent.com/vinaydm416/html-2-vid/main/assets/previews/PSYCHOLOGY/phantom_vibration_syndrome_motion_preview.html.jpg" width="140" alt="phantom vibration syndrome motion preview" /></a> | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/phantom_vibration_syndrome_motion_preview.html" target="_blank" rel="noopener noreferrer">▶ phantom vibration syndrome motion preview</a> |
+| 5 | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/procrastination_motion_graphics_reel.html" target="_blank" rel="noopener noreferrer"><img src="https://raw.githubusercontent.com/vinaydm416/html-2-vid/main/assets/previews/PSYCHOLOGY/procrastination_motion_graphics_reel.html.jpg" width="140" alt="procrastination motion graphics reel" /></a> | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/procrastination_motion_graphics_reel.html" target="_blank" rel="noopener noreferrer">▶ procrastination motion graphics reel</a> |
+| 6 | — | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/the_many_shapes_of_grief_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ the many shapes of grief 60s visual preview</a> |
+| 7 | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/why_do_we_keep_checking_our_phones.html" target="_blank" rel="noopener noreferrer"><img src="https://raw.githubusercontent.com/vinaydm416/html-2-vid/main/assets/previews/PSYCHOLOGY/why_do_we_keep_checking_our_phones.html.jpg" width="140" alt="why do we keep checking our phones" /></a> | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/why_do_we_keep_checking_our_phones.html" target="_blank" rel="noopener noreferrer">▶ why do we keep checking our phones</a> |
+| 8 | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/why_do_we_see_our_faces_differently_in_mirrors.html" target="_blank" rel="noopener noreferrer"><img src="https://raw.githubusercontent.com/vinaydm416/html-2-vid/main/assets/previews/PSYCHOLOGY/why_do_we_see_our_faces_differently_in_mirrors.html.jpg" width="140" alt="why do we see our faces differently in mirrors" /></a> | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/why_do_we_see_our_faces_differently_in_mirrors.html" target="_blank" rel="noopener noreferrer">▶ why do we see our faces differently in mirrors</a> |
+| 9 | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/why_does_time_feel_faster_when_you_re_having_fun.html" target="_blank" rel="noopener noreferrer"><img src="https://raw.githubusercontent.com/vinaydm416/html-2-vid/main/assets/previews/PSYCHOLOGY/why_does_time_feel_faster_when_you_re_having_fun.html.jpg" width="140" alt="why does time feel faster when you re having fun" /></a> | <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/why_does_time_feel_faster_when_you_re_having_fun.html" target="_blank" rel="noopener noreferrer">▶ why does time feel faster when you re having fun</a> |
 
 </details>
 
@@ -537,21 +539,21 @@
 
 ## 🆕 Recently Added
 
-1. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/four_atmospheric_worlds_60s_visual_preview%20%281%29.html" target="_blank" rel="noopener noreferrer">▶ four atmospheric worlds 60s visual preview (1)</a>
-2. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/four_atmospheric_worlds_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ four atmospheric worlds 60s visual preview</a>
-3. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/golden_hour_balcony_silhouettes_60s_24fps_motion_graphic.html" target="_blank" rel="noopener noreferrer">▶ golden hour balcony silhouettes 60s 24fps motion graphic</a>
-4. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/golden_hour_rice_paddy_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ golden hour rice paddy 60s visual preview</a>
-5. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/lighthouse_night_beacon.html" target="_blank" rel="noopener noreferrer">▶ lighthouse night beacon</a>
-6. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/ocean_blue_lavender_night_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ ocean blue lavender night 60s visual preview</a>
-7. 📁 **SCIENCE_AND_PHYSICS** — <a href="https://vinaydm416.github.io/html-2-vid/SCIENCE_AND_PHYSICS/how_a_seed_grows_into_a_fruit_bearing_tree_9_16_vector_explainer.html" target="_blank" rel="noopener noreferrer">▶ how a seed grows into a fruit bearing tree 9 16 vector explainer</a>
-8. 📁 **SCIENCE_AND_PHYSICS** — <a href="https://vinaydm416.github.io/html-2-vid/SCIENCE_AND_PHYSICS/how_light_refraction_works_60s_24fps_motion_graphic.html" target="_blank" rel="noopener noreferrer">▶ how light refraction works 60s 24fps motion graphic</a>
-9. 📁 **SCIENCE_AND_PHYSICS** — <a href="https://vinaydm416.github.io/html-2-vid/SCIENCE_AND_PHYSICS/how_photosynthesis_works_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ how photosynthesis works 60s visual preview</a>
-10. 📁 **SCIENCE_AND_PHYSICS** — <a href="https://vinaydm416.github.io/html-2-vid/SCIENCE_AND_PHYSICS/plasma_lamp_wireless_illumination_animation.html" target="_blank" rel="noopener noreferrer">▶ plasma lamp wireless illumination animation</a>
-11. 🤖 **AI_AND_TECH** — <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/amba_apb_protocol_explainer_60s_24fps_motion_graphic.html" target="_blank" rel="noopener noreferrer">▶ amba apb protocol explainer 60s 24fps motion graphic</a>
-12. 🤖 **AI_AND_TECH** — <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/montreal_4_friend_shortest_path_60s_simulation.html" target="_blank" rel="noopener noreferrer">▶ montreal 4 friend shortest path 60s simulation</a>
-13. 🤖 **AI_AND_TECH** — <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/nvidia_rtx_spark_n1_n1x_architecture_preview.html" target="_blank" rel="noopener noreferrer">▶ nvidia rtx spark n1 n1x architecture preview</a>
-14. 🤖 **AI_AND_TECH** — <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/nvidia_spark_n1_all_in_one_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ nvidia spark n1 all in one 60s visual preview</a>
-15. 🤖 **AI_AND_TECH** — <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/nvidia_spark_n1_gpu_grace_blackwell_architecture_explainer.html" target="_blank" rel="noopener noreferrer">▶ nvidia spark n1 gpu grace blackwell architecture explainer</a>
+1. 📁 **PSYCHOLOGY** — <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/pareto_s_law_60s_canvas_preview.html" target="_blank" rel="noopener noreferrer">▶ pareto s law 60s canvas preview</a>
+2. 📁 **PSYCHOLOGY** — <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/the_many_shapes_of_grief_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ the many shapes of grief 60s visual preview</a>
+3. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/four_atmospheric_worlds_60s_visual_preview%20%281%29.html" target="_blank" rel="noopener noreferrer">▶ four atmospheric worlds 60s visual preview (1)</a>
+4. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/four_atmospheric_worlds_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ four atmospheric worlds 60s visual preview</a>
+5. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/golden_hour_balcony_silhouettes_60s_24fps_motion_graphic.html" target="_blank" rel="noopener noreferrer">▶ golden hour balcony silhouettes 60s 24fps motion graphic</a>
+6. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/golden_hour_rice_paddy_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ golden hour rice paddy 60s visual preview</a>
+7. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/lighthouse_night_beacon.html" target="_blank" rel="noopener noreferrer">▶ lighthouse night beacon</a>
+8. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/ocean_blue_lavender_night_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ ocean blue lavender night 60s visual preview</a>
+9. 📁 **SCIENCE_AND_PHYSICS** — <a href="https://vinaydm416.github.io/html-2-vid/SCIENCE_AND_PHYSICS/how_a_seed_grows_into_a_fruit_bearing_tree_9_16_vector_explainer.html" target="_blank" rel="noopener noreferrer">▶ how a seed grows into a fruit bearing tree 9 16 vector explainer</a>
+10. 📁 **SCIENCE_AND_PHYSICS** — <a href="https://vinaydm416.github.io/html-2-vid/SCIENCE_AND_PHYSICS/how_light_refraction_works_60s_24fps_motion_graphic.html" target="_blank" rel="noopener noreferrer">▶ how light refraction works 60s 24fps motion graphic</a>
+11. 📁 **SCIENCE_AND_PHYSICS** — <a href="https://vinaydm416.github.io/html-2-vid/SCIENCE_AND_PHYSICS/how_photosynthesis_works_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ how photosynthesis works 60s visual preview</a>
+12. 📁 **SCIENCE_AND_PHYSICS** — <a href="https://vinaydm416.github.io/html-2-vid/SCIENCE_AND_PHYSICS/plasma_lamp_wireless_illumination_animation.html" target="_blank" rel="noopener noreferrer">▶ plasma lamp wireless illumination animation</a>
+13. 🤖 **AI_AND_TECH** — <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/amba_apb_protocol_explainer_60s_24fps_motion_graphic.html" target="_blank" rel="noopener noreferrer">▶ amba apb protocol explainer 60s 24fps motion graphic</a>
+14. 🤖 **AI_AND_TECH** — <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/montreal_4_friend_shortest_path_60s_simulation.html" target="_blank" rel="noopener noreferrer">▶ montreal 4 friend shortest path 60s simulation</a>
+15. 🤖 **AI_AND_TECH** — <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/nvidia_rtx_spark_n1_n1x_architecture_preview.html" target="_blank" rel="noopener noreferrer">▶ nvidia rtx spark n1 n1x architecture preview</a>
 
 ---
 
