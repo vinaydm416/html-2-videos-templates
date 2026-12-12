@@ -145,14 +145,23 @@ jobs:
                   if sub:
                       lines.append(f'### 📂 {sub.upper()} ({len(sub_groups[sub])})')
                       lines.append('')
+                  lines.append('| # | Preview | Template |')
+                  lines.append('| --- | :---: | --- |')
                   for idx, rel in enumerate(sub_groups[sub], 1):
                       enc_path = '/'.join(urllib.parse.quote(p) for p in rel.split('/'))
                       label = os.path.basename(rel)[:-5].replace('_', ' ')
+                      live_url = f'https://vinaydm416.github.io/html-2-vid/{enc_path}'
+                      safe_label = html.escape(label).replace('|', '&#124;')
                       preview_link = ext_link(
-                          f'https://vinaydm416.github.io/html-2-vid/{enc_path}',
-                          f'▶ {html.escape(label)}',
+                          live_url,
+                          f'▶ {safe_label}',
                       )
-                      lines.append(f'{idx}. {preview_link}')
+                      if os.path.exists(f'assets/previews/{rel}.jpg'):
+                          thumb_img = f'<img src="https://raw.githubusercontent.com/vinaydm416/html-2-vid/main/assets/previews/{enc_path}.jpg" width="90" alt="{html.escape(label)}" />'
+                          thumb_cell = ext_link(live_url, thumb_img)
+                      else:
+                          thumb_cell = '—'
+                      lines.append(f'| {idx} | {thumb_cell} | {preview_link} |')
                   lines.append('')
               lines.append('</details>')
               lines.append('')
