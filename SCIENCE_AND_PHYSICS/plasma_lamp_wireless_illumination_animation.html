@@ -1,0 +1,1291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Plasma Lamp Wireless Illumination — 60s 24FPS Physics Motion Graphic</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #141416;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    canvas {
+      display: block;
+      background-color: #FAF9F6;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. CANVAS & 9:16 LOGICAL RESOLUTION CONFIGURATION (720 x 1280)
+      // =========================================================================
+      const LOGICAL_W = 720;
+      const LOGICAL_H = 1280;
+      const TARGET_FPS = 24;
+      const FRAME_INTERVAL = 1000 / TARGET_FPS; // 41.6667 ms per frame
+      const TOTAL_DURATION = 60.0; // Exactly 60.0 seconds
+      const TOTAL_FRAMES = TARGET_FPS * TOTAL_DURATION; // 1440 frames
+
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = LOGICAL_W / LOGICAL_H;
+        const windowRatio = vw / vh;
+
+        let displayW, displayH;
+        if (windowRatio < targetRatio) {
+          displayW = vw;
+          displayH = vw / targetRatio;
+        } else {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.style.width = `${displayW}px`;
+        canvas.style.height = `${displayH}px`;
+        canvas.width = Math.round(LOGICAL_W * dpr);
+        canvas.height = Math.round(LOGICAL_H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+
+      // =========================================================================
+      // 2. EASING & MATHEMATICAL HELPERS
+      // =========================================================================
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const smoothstep = (edge0, edge1, x) => {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      };
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+      const easeInOutSine = (t) => -(Math.cos(Math.PI * clamp(t, 0, 1)) - 1) / 2;
+
+      // Deterministic pseudo-random generator for crisp organic filaments
+      function mulberry32(seed) {
+        return function () {
+          let t = (seed += 0x6d2b79f5);
+          t = Math.imul(t ^ (t >>> 15), t | 1);
+          t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function formatTimeMMSS(seconds) {
+        const clamped = clamp(Math.floor(seconds + 1e-6), 0, 60);
+        const mins = Math.floor(clamped / 60);
+        const secs = clamped % 60;
+        return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+      }
+
+      // =========================================================================
+      // 3. PHYSICS & PARTICLE SIMULATION STATE
+      // =========================================================================
+      // AC Swing Period: 2.0 seconds per complete cycle (matches "one swing every 2 s")
+      // 60 seconds = 30 exact cycles -> lands smoothly at V = 0 V at t = 60.0s!
+      const AC_PERIOD = 2.0;
+      const OMEGA = (2 * Math.PI) / AC_PERIOD;
+
+      // Plasma filaments state
+      const NUM_FILAMENTS = 11;
+      const filaments = [];
+      for (let i = 0; i < NUM_FILAMENTS; i++) {
+        // Bias several filaments toward the right side where the fluorescent tube touches
+        let baseAngle;
+        if (i < 4) {
+          baseAngle = -0.32 + (i / 3) * 0.64; // Concentrated toward 0 rad (right contact)
+        } else {
+          baseAngle = ((i - 4) / (NUM_FILAMENTS - 4)) * Math.PI * 2 + 0.45;
+        }
+        filaments.push({
+          baseAngle,
+          angleOffset: 0,
+          angularVel: (Math.random() - 0.5) * 0.8,
+          seed: 1000 + i * 97,
+          thickness: i < 4 ? 2.6 : 1.7,
+          isContactStream: i < 3,
+          phase: i * 1.13
+        });
+      }
+
+      // Microscopic close-up electrons & gas excitation flashes inside the tube
+      const electrons = [];
+      const NUM_ELECTRONS = 14;
+      for (let i = 0; i < NUM_ELECTRONS; i++) {
+        const row = i % 2;
+        const col = Math.floor(i / 2);
+        electrons.push({
+          baseX: 168 + col * 24 + (row * 11),
+          baseY: 966 + (row === 0 ? -13 : 13) + Math.sin(i * 2.1) * 4,
+          x: 0,
+          vx: 0,
+          phase: i * 0.45,
+          radius: 5.2,
+          highlight: i === 2 // One highlighted electron with callout ring like reference
+        });
+      }
+
+      const photonBursts = [];
+
+      // Macro tube internal drifting luminescence packets
+      const macroGlowNodes = [];
+      for (let i = 0; i < 18; i++) {
+        macroGlowNodes.push({
+          u: i / 17,
+          phase: i * 0.72,
+          scale: 0.7 + (i % 3) * 0.25
+        });
+      }
+
+      // =========================================================================
+      // 4. PROCEDURAL DRAWING MODULES
+      // =========================================================================
+
+      // 4A. Clean Paper-Cream Background with Subtle Depth Parallax
+      function drawBackground(t, progress) {
+        // Warm paper-cream base (#FAF9F6) with ultra-subtle radial warmth
+        const bgGrad = ctx.createRadialGradient(
+          LOGICAL_W * 0.45 + Math.sin(t * 0.25) * 18,
+          LOGICAL_H * 0.35 + Math.cos(t * 0.2) * 14,
+          80,
+          LOGICAL_W * 0.5,
+          LOGICAL_H * 0.5,
+          980
+        );
+        bgGrad.addColorStop(0, '#FDFCF9');
+        bgGrad.addColorStop(0.65, '#FAF9F6');
+        bgGrad.addColorStop(1, '#F3F1EB');
+
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Subtle soft depth ambient light halo behind the plasma globe (no grids/waves)
+        const pulse = 0.5 + 0.5 * Math.cos(t * OMEGA * 2);
+        const haloX = 205 + Math.sin(t * 0.35) * 4;
+        const haloY = 365 + Math.cos(t * 0.3) * 3;
+        const haloGrad = ctx.createRadialGradient(haloX, haloY, 20, haloX, haloY, 240);
+        haloGrad.addColorStop(0, `rgba(147, 83, 255, ${0.065 + pulse * 0.03})`);
+        haloGrad.addColorStop(0.55, `rgba(96, 165, 250, ${0.025 + pulse * 0.015})`);
+        haloGrad.addColorStop(1, 'rgba(250, 249, 246, 0)');
+        ctx.fillStyle = haloGrad;
+        ctx.fillRect(0, 150, LOGICAL_W, 460);
+      }
+
+      // 4B. Fixed Top Progress Bar & Synchronized 00:00 / 01:00 Timer
+      function drawTopHUD(t, progress) {
+        // Full-width subtle track at very top edge (y=0, h=6)
+        ctx.fillStyle = 'rgba(28, 25, 23, 0.08)';
+        ctx.fillRect(0, 0, LOGICAL_W, 6);
+
+        // Dynamic gradient progress bar
+        const barGrad = ctx.createLinearGradient(0, 0, LOGICAL_W * Math.max(0.01, progress), 0);
+        barGrad.addColorStop(0, '#6D28D9');
+        barGrad.addColorStop(0.55, '#2563EB');
+        barGrad.addColorStop(1, '#0EA5E9');
+        ctx.fillStyle = barGrad;
+        ctx.fillRect(0, 0, LOGICAL_W * progress, 6);
+
+        // Glowing leading tip on progress bar
+        if (progress > 0.002 && progress < 0.999) {
+          ctx.fillStyle = '#38BDF8';
+          ctx.fillRect(LOGICAL_W * progress - 3, 0, 6, 6);
+        }
+
+        // Clean editorial timer in top-right corner (`00:00 / 01:00`)
+        const elapsedStr = formatTimeMMSS(t);
+        const timerText = `${elapsedStr} / 01:00`;
+
+        ctx.save();
+        ctx.font = '600 17px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = 'rgba(28, 25, 23, 0.62)';
+        ctx.fillText(timerText, LOGICAL_W - 24, 16);
+        ctx.restore();
+      }
+
+      // 4C. Top Header Typography (y: 44 - 195)
+      function drawHeader(t, envelope) {
+        const entrance = easeOutCubic(clamp(t / 1.1, 0, 1));
+        const breatheScale = 1 + Math.sin(t * 0.6) * 0.004;
+        const yOffset = (1 - entrance) * 14;
+
+        ctx.save();
+        ctx.globalAlpha = entrance * envelope;
+        ctx.translate(LOGICAL_W / 2, 72 + yOffset);
+        ctx.scale(breatheScale, breatheScale);
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#1C1917';
+        ctx.font = '600 39px Georgia, "Times New Roman", serif';
+        ctx.fillText('No wire, no plug.', 0, 0);
+        ctx.fillText('Can this ball light the tube?', 0, 47);
+
+        // Subtitle
+        const subEntrance = easeOutCubic(clamp((t - 0.25) / 1.0, 0, 1));
+        ctx.globalAlpha = subEntrance * envelope;
+        ctx.fillStyle = '#57534E';
+        ctx.font = '400 19.5px Georgia, "Times New Roman", serif';
+        ctx.fillText('Centre electrode about 2 000 V  ·  tube joined to nothing', 0, 92);
+
+        ctx.restore();
+      }
+
+      // 4D. Upper Apparatus Scene: Plasma Lamp + Fluorescent Tube + Clear Stand (y: 205 - 585)
+      function drawUpperApparatus(t, voltageNorm, absVNorm, envelope) {
+        // Subtle parallax shift for depth
+        const fgShiftX = Math.sin(t * 0.45) * 2.2;
+        const fgShiftY = Math.cos(t * 0.35) * 1.5;
+
+        const globeCx = 205 + fgShiftX;
+        const globeCy = 358 + fgShiftY;
+        const globeR = 132;
+
+        // Tube geometry (touches right edge of globe at x = globeCx + globeR)
+        const tubeLeft = globeCx + globeR; // Exact physical touch point!
+        const tubeY = 356 + fgShiftY;
+        const tubeW = 316;
+        const tubeH = 26;
+
+        ctx.save();
+        ctx.globalAlpha = envelope;
+
+        // 1. Tabletop Ground Line & Subtle Contact Shadow
+        const tableY = 576;
+        const shadowGrad = ctx.createLinearGradient(0, tableY - 6, 0, tableY + 12);
+        shadowGrad.addColorStop(0, 'rgba(28, 25, 23, 0.14)');
+        shadowGrad.addColorStop(1, 'rgba(28, 25, 23, 0)');
+        ctx.fillStyle = shadowGrad;
+        ctx.fillRect(42, tableY, LOGICAL_W - 84, 10);
+
+        ctx.strokeStyle = '#292524';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(32, tableY);
+        ctx.lineTo(LOGICAL_W - 32, tableY);
+        ctx.stroke();
+
+        // 2. External Luminescence Glow around the Fluorescent Tube
+        // Driven by high-frequency electron excitation (peaks twice per AC cycle + smooth persistence)
+        const glowIntensity = 0.38 + 0.62 * Math.pow(absVNorm, 0.75);
+        const tubeMidX = tubeLeft + tubeW * 0.46;
+        const tubeAura = ctx.createRadialGradient(
+          tubeMidX,
+          tubeY,
+          12,
+          tubeMidX,
+          tubeY,
+          185
+        );
+        tubeAura.addColorStop(0, `rgba(125, 211, 252, ${0.42 * glowIntensity})`);
+        tubeAura.addColorStop(0.45, `rgba(56, 189, 248, ${0.20 * glowIntensity})`);
+        tubeAura.addColorStop(0.8, `rgba(147, 197, 253, ${0.06 * glowIntensity})`);
+        tubeAura.addColorStop(1, 'rgba(250, 249, 246, 0)');
+        ctx.fillStyle = tubeAura;
+        ctx.beginPath();
+        ctx.ellipse(tubeMidX, tubeY, 205, 86, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 3. Translucent Acrylic Clear Stand (Supporting the tube)
+        const standLeftX = tubeLeft + 44;
+        const standRightX = tubeLeft + tubeW - 44;
+        const pillarW = 14;
+        const baseTopY = tableY - 16;
+
+        // Stand pillars
+        ctx.fillStyle = 'rgba(219, 234, 254, 0.58)';
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.65)';
+        ctx.lineWidth = 1.3;
+
+        // Left pillar
+        ctx.beginPath();
+        ctx.roundRect(standLeftX - pillarW / 2, tubeY + tubeH / 2 - 1, pillarW, baseTopY - (tubeY + tubeH / 2) + 2, 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Right pillar
+        ctx.beginPath();
+        ctx.roundRect(standRightX - pillarW / 2, tubeY + tubeH / 2 - 1, pillarW, baseTopY - (tubeY + tubeH / 2) + 2, 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Stand horizontal base plate
+        ctx.fillStyle = 'rgba(224, 242, 254, 0.75)';
+        ctx.beginPath();
+        ctx.roundRect(standLeftX - 30, baseTopY, (standRightX - standLeftX) + 60, 15, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        // 4. Fluorescent Tube (21 cm) & End Caps
+        // Left metal end-cap (touching plasma globe)
+        ctx.fillStyle = '#CBD5E1';
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(tubeLeft, tubeY - tubeH / 2 - 1, 14, tubeH + 2, [3, 0, 0, 3]);
+        ctx.fill();
+        ctx.stroke();
+
+        // Right metal end-cap + unconnected pins
+        const tubeRight = tubeLeft + tubeW;
+        ctx.beginPath();
+        ctx.roundRect(tubeRight - 14, tubeY - tubeH / 2 - 1, 14, tubeH + 2, [0, 3, 3, 0]);
+        ctx.fill();
+        ctx.stroke();
+
+        // Two unconnected metal pins on the right end
+        ctx.strokeStyle = '#1E293B';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(tubeRight, tubeY - 5);
+        ctx.lineTo(tubeRight + 10, tubeY - 5);
+        ctx.moveTo(tubeRight, tubeY + 5);
+        ctx.lineTo(tubeRight + 10, tubeY + 5);
+        ctx.stroke();
+
+        // Glass body of fluorescent tube
+        const glassBodyX = tubeLeft + 14;
+        const glassBodyW = tubeW - 28;
+        const tubeInnerGrad = ctx.createLinearGradient(0, tubeY - tubeH / 2, 0, tubeY + tubeH / 2);
+        tubeInnerGrad.addColorStop(0, `rgba(224, 242, 254, ${0.78 + 0.22 * glowIntensity})`);
+        tubeInnerGrad.addColorStop(0.5, `rgba(255, 255, 255, ${0.88 + 0.12 * glowIntensity})`);
+        tubeInnerGrad.addColorStop(1, `rgba(186, 230, 253, ${0.75 + 0.25 * glowIntensity})`);
+
+        ctx.fillStyle = tubeInnerGrad;
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.rect(glassBodyX, tubeY - tubeH / 2, glassBodyW, tubeH);
+        ctx.fill();
+        ctx.stroke();
+
+        // Traveling plasma/phosphor luminescence wave inside the tube
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(glassBodyX + 1, tubeY - tubeH / 2 + 1, glassBodyW - 2, tubeH - 2);
+        ctx.clip();
+
+        for (let i = 0; i < macroGlowNodes.length; i++) {
+          const node = macroGlowNodes[i];
+          // Oscillate back and forth along the tube in sync with AC field
+          const osc = Math.sin(t * OMEGA - node.u * 2.4) * 14;
+          const nx = glassBodyX + node.u * glassBodyW + osc;
+          const alpha = (0.16 + 0.24 * glowIntensity) * (1 - node.u * 0.35);
+          const r = 24 * node.scale;
+
+          const pGrad = ctx.createRadialGradient(nx, tubeY, 2, nx, tubeY, r);
+          pGrad.addColorStop(0, `rgba(186, 230, 253, ${alpha})`);
+          pGrad.addColorStop(1, 'rgba(186, 230, 253, 0)');
+          ctx.fillStyle = pGrad;
+          ctx.beginPath();
+          ctx.arc(nx, tubeY, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Subtle electric field coupling arcs right at the globe-tube contact point
+        const contactX = tubeLeft;
+        const contactY = tubeY;
+        ctx.save();
+        for (let k = -2; k <= 2; k++) {
+          const arcAlpha = (0.25 + 0.55 * absVNorm) * (1 - Math.abs(k) * 0.22);
+          ctx.strokeStyle = voltageNorm >= 0
+            ? `rgba(192, 132, 252, ${arcAlpha})`
+            : `rgba(56, 189, 248, ${arcAlpha})`;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(contactX - 6, contactY + k * 5);
+          ctx.quadraticCurveTo(
+            contactX + 10,
+            contactY + k * 14 + Math.sin(t * 18 + k) * 3,
+            contactX + 28,
+            contactY + k * 8
+          );
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // 5. Plasma Lamp Globe & Dynamic Lightning Filaments
+        ctx.save();
+        // Outer dark glass globe sphere
+        const globeGrad = ctx.createRadialGradient(
+          globeCx - 28,
+          globeCy - 32,
+          12,
+          globeCx,
+          globeCy,
+          globeR
+        );
+        globeGrad.addColorStop(0, '#2E1065');
+        globeGrad.addColorStop(0.55, '#190933');
+        globeGrad.addColorStop(0.88, '#0F0524');
+        globeGrad.addColorStop(1, '#261147');
+
+        ctx.fillStyle = globeGrad;
+        ctx.beginPath();
+        ctx.arc(globeCx, globeCy, globeR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Clip inside globe for neck, filaments, and central electrode
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(globeCx, globeCy, globeR - 1.5, 0, Math.PI * 2);
+        ctx.clip();
+
+        // Glass neck stem holding the centre electrode
+        const stemGrad = ctx.createLinearGradient(globeCx - 9, 0, globeCx + 9, 0);
+        stemGrad.addColorStop(0, 'rgba(148, 163, 184, 0.25)');
+        stemGrad.addColorStop(0.5, 'rgba(226, 232, 240, 0.45)');
+        stemGrad.addColorStop(1, 'rgba(100, 116, 139, 0.25)');
+        ctx.fillStyle = stemGrad;
+        ctx.fillRect(globeCx - 7, globeCy + 14, 14, globeR);
+
+        // Dynamic branching plasma filaments
+        const frameBucket = Math.floor(t * 24);
+        for (let i = 0; i < filaments.length; i++) {
+          const fil = filaments[i];
+          const rand = mulberry32(fil.seed + frameBucket * 13);
+
+          // Continuous organic drift + magnetic attraction toward the touching tube on the right
+          const drift = Math.sin(t * 1.9 + fil.phase) * 0.24 + Math.cos(t * 3.1 + i) * 0.1;
+          const angle = fil.baseAngle + drift;
+
+          const startR = 18;
+          const endR = globeR - 3;
+          const segments = 12;
+
+          // Filament color shifts subtly between warm magenta-violet (+V) and electric violet-cyan (-V)
+          const coreColor = fil.isContactStream
+            ? 'rgba(245, 208, 254, 0.95)'
+            : 'rgba(216, 180, 254, 0.82)';
+          const glowColor = voltageNorm >= 0
+            ? 'rgba(192, 38, 211, 0.65)'
+            : 'rgba(124, 58, 237, 0.72)';
+
+          ctx.save();
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+
+          // Main tendril path points
+          const pts = [];
+          for (let s = 0; s <= segments; s++) {
+            const frac = s / segments;
+            const r = lerp(startR, endR, frac);
+            // Taper jitter at ends, maximize organic lightning kink in middle
+            const jitterAmp = Math.sin(frac * Math.PI) * (fil.isContactStream ? 11 : 15);
+            const perpAngle = angle + Math.PI / 2;
+            const jitter = (rand() - 0.5) * 2 * jitterAmp;
+
+            // Pull contact streams slightly toward exact tube contact point (angle = 0)
+            const pullAngle = fil.isContactStream ? lerp(angle, 0, frac * 0.45) : angle;
+            const px = globeCx + Math.cos(pullAngle) * r + Math.cos(perpAngle) * jitter;
+            const py = globeCy + Math.sin(pullAngle) * r + Math.sin(perpAngle) * jitter;
+            pts.push({ x: px, y: py });
+          }
+
+          // Outer plasma glow stroke
+          ctx.strokeStyle = glowColor;
+          ctx.lineWidth = fil.thickness * (2.6 + absVNorm * 1.1);
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let s = 1; s < pts.length; s++) {
+            ctx.lineTo(pts[s].x, pts[s].y);
+          }
+          ctx.stroke();
+
+          // Hot white-violet core stroke
+          ctx.strokeStyle = coreColor;
+          ctx.lineWidth = fil.thickness * 0.85;
+          ctx.stroke();
+
+          // Secondary fork branch on select filaments
+          if (i % 2 === 0) {
+            const branchIdx = 5 + (i % 3);
+            const origin = pts[branchIdx];
+            const branchAngle = angle + (i % 4 === 0 ? 0.48 : -0.48);
+            ctx.strokeStyle = glowColor;
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.moveTo(origin.x, origin.y);
+            let bx = origin.x;
+            let by = origin.y;
+            for (let b = 1; b <= 4; b++) {
+              bx += Math.cos(branchAngle) * 14 + (rand() - 0.5) * 10;
+              by += Math.sin(branchAngle) * 14 + (rand() - 0.5) * 10;
+              ctx.lineTo(bx, by);
+            }
+            ctx.stroke();
+          }
+
+          // Bright plasma bead where tendril meets inner glass wall
+          const tip = pts[pts.length - 1];
+          const beadGrad = ctx.createRadialGradient(tip.x, tip.y, 1, tip.x, tip.y, 12);
+          beadGrad.addColorStop(0, 'rgba(250, 232, 255, 0.95)');
+          beadGrad.addColorStop(0.5, 'rgba(192, 132, 252, 0.45)');
+          beadGrad.addColorStop(1, 'rgba(192, 132, 252, 0)');
+          ctx.fillStyle = beadGrad;
+          ctx.beginPath();
+          ctx.arc(tip.x, tip.y, 12, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.restore();
+        }
+
+        // Centre Electrode Sphere (pulsing with voltage polarity & magnitude)
+        const electrodeR = 20 + absVNorm * 2.2;
+        const coreGlow = ctx.createRadialGradient(
+          globeCx,
+          globeCy,
+          4,
+          globeCx,
+          globeCy,
+          electrodeR * 2.4
+        );
+        if (voltageNorm >= 0) {
+          coreGlow.addColorStop(0, 'rgba(255, 241, 242, 0.98)');
+          coreGlow.addColorStop(0.35, 'rgba(244, 114, 182, 0.72)');
+          coreGlow.addColorStop(1, 'rgba(192, 38, 211, 0)');
+        } else {
+          coreGlow.addColorStop(0, 'rgba(240, 249, 255, 0.98)');
+          coreGlow.addColorStop(0.35, 'rgba(129, 140, 248, 0.72)');
+          coreGlow.addColorStop(1, 'rgba(79, 70, 229, 0)');
+        }
+        ctx.fillStyle = coreGlow;
+        ctx.beginPath();
+        ctx.arc(globeCx, globeCy, electrodeR * 2.4, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Solid inner glowing electrode ball
+        const ballGrad = ctx.createRadialGradient(
+          globeCx - 5,
+          globeCy - 5,
+          2,
+          globeCx,
+          globeCy,
+          electrodeR
+        );
+        ballGrad.addColorStop(0, '#FFFFFF');
+        ballGrad.addColorStop(0.6, '#E9D5FF');
+        ballGrad.addColorStop(1, '#C084FC');
+        ctx.fillStyle = ballGrad;
+        ctx.beginPath();
+        ctx.arc(globeCx, globeCy, electrodeR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Specular glass highlight crescent on upper-left of globe
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(globeCx, globeCy, globeR - 12, Math.PI * 1.12, Math.PI * 1.42);
+        ctx.stroke();
+
+        ctx.restore(); // End globe interior clip
+
+        // Crisp rim stroke around glass globe
+        ctx.strokeStyle = '#1E1B4B';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(globeCx, globeCy, globeR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // 6. Matte Charcoal Pedestal Base of Plasma Lamp
+        const baseTop = globeCy + globeR - 14;
+        const baseBottom = tableY;
+        const baseGrad = ctx.createLinearGradient(globeCx - 110, 0, globeCx + 110, 0);
+        baseGrad.addColorStop(0, '#18181B');
+        baseGrad.addColorStop(0.35, '#27272A');
+        baseGrad.addColorStop(0.75, '#1F1F23');
+        baseGrad.addColorStop(1, '#121215');
+
+        ctx.fillStyle = baseGrad;
+        ctx.beginPath();
+        ctx.moveTo(globeCx - 84, baseTop);
+        ctx.lineTo(globeCx + 84, baseTop);
+        ctx.lineTo(globeCx + 116, baseBottom - 6);
+        ctx.lineTo(globeCx + 122, baseBottom);
+        ctx.lineTo(globeCx - 122, baseBottom);
+        ctx.lineTo(globeCx - 116, baseBottom - 6);
+        ctx.closePath();
+        ctx.fill();
+
+        // Collar ring between globe and base
+        ctx.fillStyle = '#09090B';
+        ctx.beginPath();
+        ctx.roundRect(globeCx - 88, baseTop - 4, 176, 10, 4);
+        ctx.fill();
+
+        // Glowing cyan-blue power button ring on base
+        const btnY = (baseTop + baseBottom) * 0.5 + 8;
+        ctx.strokeStyle = '#38BDF8';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(globeCx, btnY, 11, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+        ctx.beginPath();
+        ctx.arc(globeCx, btnY, 8, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 7. Crisp Technical Callouts & Leader Lines (No logos/watermarks)
+        const labelAlpha = easeOutCubic(clamp((t - 0.5) / 1.2, 0, 1)) * envelope;
+        ctx.save();
+        ctx.globalAlpha = labelAlpha;
+        ctx.fillStyle = '#1C1917';
+        ctx.strokeStyle = '#292524';
+        ctx.lineWidth = 1.4;
+
+        // "Plasma lamp" & "glass globe, neon-mix gas"
+        ctx.textAlign = 'left';
+        ctx.font = '700 22px Georgia, "Times New Roman", serif';
+        ctx.fillText('Plasma lamp', 368, 224);
+        ctx.font = '400 18px Georgia, "Times New Roman", serif';
+        ctx.fillStyle = '#44403C';
+        ctx.fillText('glass globe, neon-mix gas', 368, 250);
+
+        // Leader line to globe
+        ctx.beginPath();
+        ctx.moveTo(362, 244);
+        ctx.lineTo(globeCx + 108, globeCy - 72);
+        ctx.stroke();
+
+        // "centre electrode" (left)
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#292524';
+        ctx.font = '400 17.5px Georgia, "Times New Roman", serif';
+        ctx.fillText('centre', 16, 405);
+        ctx.fillText('electrode', 16, 425);
+        ctx.beginPath();
+        ctx.moveTo(86, 408);
+        ctx.lineTo(globeCx - 16, globeCy + 6);
+        ctx.stroke();
+
+        // "fluorescent tube, 21 cm"
+        ctx.textAlign = 'center';
+        ctx.fillText('fluorescent tube, 21 cm', tubeLeft + tubeW * 0.56, 316);
+        ctx.beginPath();
+        ctx.moveTo(tubeLeft + tubeW * 0.56, 323);
+        ctx.lineTo(tubeLeft + tubeW * 0.56, tubeY - tubeH / 2 - 2);
+        ctx.stroke();
+
+        // "touches the glass"
+        ctx.textAlign = 'left';
+        ctx.fillText('touches the glass', tubeLeft + 46, 412);
+        ctx.beginPath();
+        ctx.moveTo(tubeLeft + 42, 406);
+        ctx.lineTo(tubeLeft + 6, tubeY + tubeH / 2 + 2);
+        ctx.stroke();
+
+        // "pins: joined to nothing"
+        ctx.textAlign = 'right';
+        ctx.fillText('pins: joined to nothing', LOGICAL_W - 24, 476);
+        ctx.beginPath();
+        ctx.moveTo(LOGICAL_W - 76, 456);
+        ctx.lineTo(tubeRight + 6, tubeY + 9);
+        ctx.stroke();
+
+        // "clear stand"
+        ctx.textAlign = 'right';
+        ctx.fillText('clear stand', standRightX + 26, baseTopY - 12);
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      // 4E. Mid Divider & Live Oscillating Voltage Readout (y: 595 - 715)
+      function drawMidReadout(t, voltageVolts, voltageNorm, envelope) {
+        ctx.save();
+        ctx.globalAlpha = envelope;
+
+        // Clean horizontal separator
+        ctx.strokeStyle = '#44403C';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(24, 602);
+        ctx.lineTo(LOGICAL_W - 24, 602);
+        ctx.stroke();
+
+        // Dynamic live voltage equation: `centre electrode V = +2000 V`
+        const signStr = voltageVolts > 5 ? '+' : voltageVolts < -5 ? '−' : ' ';
+        const absValStr = String(Math.abs(Math.round(voltageVolts))).padStart(4, ' ');
+        const valColor =
+          voltageVolts > 80
+            ? '#DC2626'
+            : voltageVolts < -80
+            ? '#2563EB'
+            : '#1C1917';
+
+        ctx.textBaseline = 'middle';
+        ctx.font = '400 33px Georgia, "Times New Roman", serif';
+        ctx.fillStyle = '#1C1917';
+        ctx.textAlign = 'left';
+        ctx.fillText('centre electrode', 26, 636);
+
+        ctx.font = 'italic 400 33px Georgia, "Times New Roman", serif';
+        ctx.fillText('V', 268, 636);
+
+        ctx.font = '400 33px Georgia, "Times New Roman", serif';
+        ctx.fillText('=', 298, 636);
+
+        // Live color-coded voltage readout
+        ctx.font = '700 33px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = valColor;
+        ctx.fillText(`${signStr}${absValStr} V`, 332, 637);
+
+        // Explanatory lines below readout
+        ctx.font = '400 18.5px Georgia, "Times New Roman", serif';
+        ctx.fillStyle = '#44403C';
+        ctx.fillText('swings + to − and back about 35 000 times a second', 26, 675);
+        ctx.fillText('below: shown 70 000× slower, one swing every 2 s', 26, 701);
+
+        ctx.restore();
+      }
+
+      // 4F. Bottom-Left Panel: Microscopic Close-Up of Touching End & Oscillating Electrons
+      function drawCloseUpPanel(t, dt, voltageNorm, absVNorm, envelope) {
+        const panelX = 24;
+        const panelY = 768;
+        const panelW = 326;
+        const panelH = 385;
+
+        ctx.save();
+        ctx.globalAlpha = envelope;
+
+        // Panel Header
+        ctx.fillStyle = '#292524';
+        ctx.font = '400 18.5px Georgia, "Times New Roman", serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('the touching end, close up', panelX, panelY - 14);
+
+        // Crisp Panel Frame
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = '#78716C';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.rect(panelX, panelY, panelW, panelH);
+        ctx.fill();
+        ctx.stroke();
+
+        // Clip inside panel
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(panelX + 1, panelY + 1, panelW - 2, panelH - 2);
+        ctx.clip();
+
+        const tubeCenterY = panelY + 198;
+        const globeEdgeX = panelX + 76;
+
+        // 1. Soft Cyan Luminescence Aura inside & around the close-up tube
+        const glowAlpha = 0.25 + 0.55 * Math.pow(absVNorm, 0.8);
+        const aura = ctx.createRadialGradient(
+          panelX + 215,
+          tubeCenterY,
+          15,
+          panelX + 215,
+          tubeCenterY,
+          165
+        );
+        aura.addColorStop(0, `rgba(125, 211, 252, ${0.55 * glowAlpha})`);
+        aura.addColorStop(0.55, `rgba(56, 189, 248, ${0.22 * glowAlpha})`);
+        aura.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = aura;
+        ctx.fillRect(panelX, panelY, panelW, panelH);
+
+        // 2. Curved Electric Field Lines Bridging from Plasma Globe into Tube
+        // Polarity & arrow direction reverse smoothly as V swings + to -
+        const fieldStrength = absVNorm;
+        const isPositive = voltageNorm >= 0;
+        const fieldColor = isPositive
+          ? `rgba(220, 38, 38, ${0.22 + 0.58 * fieldStrength})`
+          : `rgba(37, 99, 235, ${0.22 + 0.58 * fieldStrength})`;
+
+        ctx.strokeStyle = fieldColor;
+        ctx.fillStyle = fieldColor;
+        ctx.lineWidth = 1.5;
+
+        const fieldCurves = [-82, -52, -24, 0, 24, 52, 82];
+        for (let i = 0; i < fieldCurves.length; i++) {
+          const offsetY = fieldCurves[i];
+          const startX = globeEdgeX - 8;
+          const startY = tubeCenterY + offsetY * 0.45;
+          const cpX = panelX + 185;
+          const cpY = tubeCenterY + offsetY * 1.32;
+          const endX = panelX + 318;
+          const endY = tubeCenterY + offsetY * 0.92;
+
+          ctx.beginPath();
+          ctx.moveTo(startX, startY);
+          ctx.quadraticCurveTo(cpX, cpY, endX, endY);
+          ctx.stroke();
+
+          // Animated field directional chevron sliding along each curve
+          if (fieldStrength > 0.12) {
+            const flowT = isPositive
+              ? (t * 0.85 + i * 0.11) % 1
+              : 1 - ((t * 0.85 + i * 0.11) % 1);
+            const invT = 1 - flowT;
+            const ax = invT * invT * startX + 2 * invT * flowT * cpX + flowT * flowT * endX;
+            const ay = invT * invT * startY + 2 * invT * flowT * cpY + flowT * flowT * endY;
+
+            // Tangent vector
+            const tx = 2 * invT * (cpX - startX) + 2 * flowT * (endX - cpX);
+            const ty = 2 * invT * (cpY - startY) + 2 * flowT * (endY - cpY);
+            const ang = Math.atan2(ty, tx) + (isPositive ? 0 : Math.PI);
+
+            ctx.save();
+            ctx.translate(ax, ay);
+            ctx.rotate(ang);
+            ctx.beginPath();
+            ctx.moveTo(5, 0);
+            ctx.lineTo(-4, -3.5);
+            ctx.lineTo(-4, 3.5);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+
+        // 3. Magnified Curvature of Dark Plasma Globe on Left
+        ctx.save();
+        const globeGrad = ctx.createRadialGradient(
+          panelX - 180,
+          tubeCenterY,
+          80,
+          panelX - 180,
+          tubeCenterY,
+          270
+        );
+        globeGrad.addColorStop(0, '#2E1065');
+        globeGrad.addColorStop(0.75, '#190933');
+        globeGrad.addColorStop(1, '#0F0524');
+
+        ctx.fillStyle = globeGrad;
+        ctx.beginPath();
+        ctx.arc(panelX - 180, tubeCenterY, 258, -0.65, 0.65);
+        ctx.lineTo(panelX, panelY + panelH);
+        ctx.lineTo(panelX, panelY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Plasma tendril tip inside magnified globe edge
+        const tipY = tubeCenterY + Math.sin(t * 7.5) * 14;
+        const tipGrad = ctx.createRadialGradient(globeEdgeX - 8, tipY, 2, globeEdgeX - 8, tipY, 34);
+        tipGrad.addColorStop(0, 'rgba(250, 232, 255, 0.92)');
+        tipGrad.addColorStop(0.45, 'rgba(192, 132, 252, 0.45)');
+        tipGrad.addColorStop(1, 'rgba(192, 132, 252, 0)');
+        ctx.fillStyle = tipGrad;
+        ctx.beginPath();
+        ctx.arc(globeEdgeX - 8, tipY, 34, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(233, 213, 255, 0.85)';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(panelX, tubeCenterY - 18);
+        ctx.lineTo(panelX + 28, tubeCenterY - 4 + Math.sin(t * 14) * 5);
+        ctx.lineTo(globeEdgeX - 8, tipY);
+        ctx.stroke();
+        ctx.restore();
+
+        // 4. Magnified Fluorescent Tube End-Cap & Glass Tube Wall
+        const capX = globeEdgeX + 2;
+        const tubeHalfH = 26;
+
+        // Metal end-cap
+        ctx.fillStyle = '#CBD5E1';
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.roundRect(capX, tubeCenterY - tubeHalfH - 3, 28, (tubeHalfH + 3) * 2, [4, 0, 0, 4]);
+        ctx.fill();
+        ctx.stroke();
+
+        // Glass tube interior
+        const glassX = capX + 28;
+        const glassW = panelX + panelW - glassX + 6;
+        const innerTubeGrad = ctx.createLinearGradient(0, tubeCenterY - tubeHalfH, 0, tubeCenterY + tubeHalfH);
+        innerTubeGrad.addColorStop(0, 'rgba(224, 242, 254, 0.92)');
+        innerTubeGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.96)');
+        innerTubeGrad.addColorStop(1, 'rgba(186, 230, 253, 0.92)');
+
+        ctx.fillStyle = innerTubeGrad;
+        ctx.beginPath();
+        ctx.rect(glassX, tubeCenterY - tubeHalfH, glassW, tubeHalfH * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // 5. Realistic Oscillating Free Electrons with Momentum & Gas Collisions
+        // Negatively charged electrons accelerate OPPOSITE to electric field direction:
+        // When V > 0 (positive electrode on left), electrons accelerate LEFT toward the globe!
+        // When V < 0 (negative electrode on left), electrons accelerate RIGHT away from the globe!
+        const disp = -voltageNorm * 22; // -cos(OMEGA*t) phase -> natural inertia lag behind acceleration
+        const velNorm = Math.sin(t * OMEGA); // Peak speed occurs at zero-crossing of V
+
+        // Spawn subtle cyan photon collision flashes when electron speed peaks
+        if (Math.abs(velNorm) > 0.94 && photonBursts.length < 10) {
+          const refE = electrons[(Math.floor(t * 24)) % electrons.length];
+          photonBursts.push({
+            x: refE.baseX + disp,
+            y: refE.baseY,
+            age: 0,
+            maxAge: 0.42
+          });
+        }
+
+        // Render & update photon collision bursts
+        for (let b = photonBursts.length - 1; b >= 0; b--) {
+          const burst = photonBursts[b];
+          burst.age += dt;
+          if (burst.age >= burst.maxAge) {
+            photonBursts.splice(b, 1);
+            continue;
+          }
+          const bProg = burst.age / burst.maxAge;
+          const bAlpha = (1 - bProg) * 0.65;
+          const bRad = 6 + bProg * 18;
+          const bGrad = ctx.createRadialGradient(burst.x, burst.y, 1, burst.x, burst.y, bRad);
+          bGrad.addColorStop(0, `rgba(56, 189, 248, ${bAlpha})`);
+          bGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+          ctx.fillStyle = bGrad;
+          ctx.beginPath();
+          ctx.arc(burst.x, burst.y, bRad, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Render oscillating blue electrons
+        let trackedElectron = null;
+        for (let i = 0; i < electrons.length; i++) {
+          const el = electrons[i];
+          const microJitterX = Math.sin(t * 9.5 + el.phase) * 1.4;
+          const microJitterY = Math.cos(t * 7.2 + el.phase) * 1.2;
+          const ex = el.baseX + disp + microJitterX;
+          const ey = el.baseY + microJitterY;
+
+          if (el.highlight) {
+            trackedElectron = { x: ex, y: ey };
+          }
+
+          // Motion trail proportional to instantaneous velocity
+          const trailLen = velNorm * 14;
+          if (Math.abs(trailLen) > 1.5) {
+            const tGrad = ctx.createLinearGradient(ex, ey, ex - trailLen, ey);
+            tGrad.addColorStop(0, 'rgba(37, 99, 235, 0.42)');
+            tGrad.addColorStop(1, 'rgba(37, 99, 235, 0)');
+            ctx.strokeStyle = tGrad;
+            ctx.lineWidth = 4;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(ex, ey);
+            ctx.lineTo(ex - trailLen, ey);
+            ctx.stroke();
+          }
+
+          // Electron sphere
+          ctx.fillStyle = '#2563EB';
+          ctx.beginPath();
+          ctx.arc(ex, ey, el.radius, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Specular dot on electron
+          ctx.fillStyle = '#93C5FD';
+          ctx.beginPath();
+          ctx.arc(ex - 1.5, ey - 1.5, 1.7, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 6. Clean Technical Annotations inside Close-Up Panel (No brand logos)
+        ctx.fillStyle = '#44403C';
+        ctx.font = '400 16.5px Georgia, "Times New Roman", serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('field lines', panelX + 92, panelY + 34);
+
+        ctx.fillStyle = '#1D4ED8';
+        ctx.fillText('electrons', panelX + 204, panelY + 62);
+
+        // Callout ring & label on tracked electron
+        if (trackedElectron) {
+          ctx.strokeStyle = '#DC2626';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.arc(trackedElectron.x, trackedElectron.y, 10, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(trackedElectron.x, trackedElectron.y + 10);
+          ctx.lineTo(trackedElectron.x, panelY + 305);
+          ctx.stroke();
+
+          ctx.fillStyle = '#1C1917';
+          ctx.font = '400 15.5px Georgia, "Times New Roman", serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('free electron (e⁻)', trackedElectron.x, panelY + 324);
+        }
+
+        ctx.restore(); // End panel clip
+        ctx.restore();
+      }
+
+      // 4G. Bottom-Right Panel: Live Sinusoidal AC Waveform Graph (`electrode p.d. against time`)
+      function drawGraphPanel(t, voltageVolts, voltageNorm, envelope) {
+        const panelX = 374;
+        const panelY = 768;
+        const panelW = 322;
+        const panelH = 385;
+
+        ctx.save();
+        ctx.globalAlpha = envelope;
+
+        // Panel Header
+        ctx.fillStyle = '#292524';
+        ctx.font = '400 18.5px Georgia, "Times New Roman", serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('electrode p.d. against time', panelX, panelY - 14);
+
+        // Graph Coordinate System
+        const axisX = panelX + 54;
+        const axisMidY = panelY + 188;
+        const ampY = 132; // +2000 V at axisMidY - 132, -2000 V at axisMidY + 132
+        const plotW = panelW - 72;
+
+        // Dashed horizontal guide lines for +2000 V and -2000 V
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = '#A8A29E';
+        ctx.lineWidth = 1.2;
+
+        ctx.beginPath();
+        ctx.moveTo(axisX, axisMidY - ampY);
+        ctx.lineTo(axisX + plotW, axisMidY - ampY);
+        ctx.moveTo(axisX, axisMidY + ampY);
+        ctx.lineTo(axisX + plotW, axisMidY + ampY);
+        ctx.stroke();
+        ctx.restore();
+
+        // Y-axis (+2000 to -2000) & X-axis (t)
+        ctx.strokeStyle = '#1C1917';
+        ctx.fillStyle = '#1C1917';
+        ctx.lineWidth = 1.8;
+
+        // Vertical V axis
+        ctx.beginPath();
+        ctx.moveTo(axisX, axisMidY + ampY + 24);
+        ctx.lineTo(axisX, axisMidY - ampY - 26);
+        ctx.stroke();
+
+        // Y-axis arrowhead
+        ctx.beginPath();
+        ctx.moveTo(axisX, axisMidY - ampY - 32);
+        ctx.lineTo(axisX - 4.5, axisMidY - ampY - 22);
+        ctx.lineTo(axisX + 4.5, axisMidY - ampY - 22);
+        ctx.closePath();
+        ctx.fill();
+
+        // Horizontal t axis
+        ctx.beginPath();
+        ctx.moveTo(axisX - 6, axisMidY);
+        ctx.lineTo(axisX + plotW + 10, axisMidY);
+        ctx.stroke();
+
+        // X-axis arrowhead
+        ctx.beginPath();
+        ctx.moveTo(axisX + plotW + 16, axisMidY);
+        ctx.lineTo(axisX + plotW + 6, axisMidY - 4.5);
+        ctx.lineTo(axisX + plotW + 6, axisMidY + 4.5);
+        ctx.closePath();
+        ctx.fill();
+
+        // Axis Labels
+        ctx.font = 'italic 400 18px Georgia, "Times New Roman", serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('V', axisX + 10, axisMidY - ampY - 22);
+        ctx.font = '400 18px Georgia, "Times New Roman", serif';
+        ctx.fillText('/ V', axisX + 26, axisMidY - ampY - 22);
+
+        ctx.font = 'italic 400 18px Georgia, "Times New Roman", serif';
+        ctx.fillText('t', axisX + plotW + 8, axisMidY + 22);
+
+        // +2000 and -2000 tick labels
+        ctx.font = '400 15.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#44403C';
+        ctx.fillText('+2000', axisX - 7, axisMidY - ampY + 5);
+        ctx.fillText('−2000', axisX - 7, axisMidY + ampY + 5);
+
+        // Scrolling 2-cycle sine window (4.0 seconds visible across plotW)
+        // Rightmost edge of curve sits at x = dotX (at 90% of plotW) so the red dot traces live!
+        const visibleSeconds = 4.0; // Shows 2 full 2-second swings cleanly like the reference
+        const dotX = axisX + plotW * 0.90;
+        const pxPerSec = (dotX - axisX) / visibleSeconds;
+
+        // Subtle shaded area under active sine curve
+        ctx.save();
+        ctx.beginPath();
+        const steps = 160;
+        for (let s = 0; s <= steps; s++) {
+          const frac = s / steps;
+          const x = axisX + frac * (dotX - axisX);
+          const sampleT = t - (1 - frac) * visibleSeconds;
+          const sampleV = Math.sin(sampleT * OMEGA);
+          const y = axisMidY - sampleV * ampY;
+          if (s === 0) {
+            ctx.moveTo(x, axisMidY);
+            ctx.lineTo(x, y);
+          } else {
+            ctx.lineTo(x, y);
+          }
+        }
+        ctx.lineTo(dotX, axisMidY);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(37, 99, 235, 0.06)';
+        ctx.fill();
+        ctx.restore();
+
+        // Main crisp black sine waveform curve
+        ctx.strokeStyle = '#1C1917';
+        ctx.lineWidth = 2.6;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        for (let s = 0; s <= steps; s++) {
+          const frac = s / steps;
+          const x = axisX + frac * (dotX - axisX);
+          const sampleT = t - (1 - frac) * visibleSeconds;
+          const sampleV = Math.sin(sampleT * OMEGA);
+          const y = axisMidY - sampleV * ampY;
+          if (s === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        // Horizontal projection guide from red dot to Y-axis
+        const dotY = axisMidY - voltageNorm * ampY;
+        ctx.save();
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = 'rgba(220, 38, 38, 0.45)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(axisX, dotY);
+        ctx.lineTo(dotX, dotY);
+        ctx.stroke();
+        ctx.restore();
+
+        // Glowing Red Live Tracking Dot
+        const dotHalo = ctx.createRadialGradient(dotX, dotY, 2, dotX, dotY, 16);
+        dotHalo.addColorStop(0, 'rgba(220, 38, 38, 0.55)');
+        dotHalo.addColorStop(1, 'rgba(220, 38, 38, 0)');
+        ctx.fillStyle = dotHalo;
+        ctx.beginPath();
+        ctx.arc(dotX, dotY, 16, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#DC2626';
+        ctx.beginPath();
+        ctx.arc(dotX, dotY, 5.8, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(dotX - 1.5, dotY - 1.5, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Scale footnote below graph
+        ctx.fillStyle = '#44403C';
+        ctx.font = '400 17.5px Georgia, "Times New Roman", serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('2 s on this chart = 1/35 000 s', panelX + panelW * 0.52, panelY + 368);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. MAIN 24 FPS SYNCHRONIZED RENDER LOOP (EXACT 60.0s DURATION)
+      // =========================================================================
+      function renderFrame(t, dt) {
+        const progress = clamp(t / TOTAL_DURATION, 0, 1);
+
+        // Smooth entrance (0.0s - 0.8s) and smooth natural completion at 60.0s (58.6s - 60.0s)
+        const introEnv = easeOutCubic(clamp(t / 0.8, 0, 1));
+        const outroEnv = 1 - easeInOutSine(clamp((t - 58.6) / 1.4, 0, 1)) * 0.12;
+        const envelope = introEnv * outroEnv;
+
+        // Instantaneous AC electrode potential: +2000 V to -2000 V (period = 2.0s)
+        // At t = 0s and t = 60.0s (30 full cycles), voltageNorm === 0 cleanly!
+        const voltageNorm = Math.sin(t * OMEGA);
+        const voltageVolts = voltageNorm * 2000;
+        const absVNorm = Math.abs(voltageNorm);
+
+        // Render layered composition
+        drawBackground(t, progress);
+        drawTopHUD(t, progress);
+        drawHeader(t, envelope);
+        drawUpperApparatus(t, voltageNorm, absVNorm, envelope);
+        drawMidReadout(t, voltageVolts, voltageNorm, envelope);
+        drawCloseUpPanel(t, dt, voltageNorm, absVNorm, envelope);
+        drawGraphPanel(t, voltageVolts, voltageNorm, envelope);
+      }
+
+      // Locked 24 FPS clock synchronized strictly to 60.000 seconds
+      let startTimestamp = null;
+      let lastFrameIndex = -1;
+
+      function tick(now) {
+        if (startTimestamp === null) {
+          startTimestamp = now;
+        }
+
+        const elapsedMs = now - startTimestamp;
+        const targetFrameIndex = Math.min(
+          TOTAL_FRAMES,
+          Math.floor(elapsedMs / FRAME_INTERVAL)
+        );
+
+        if (targetFrameIndex > lastFrameIndex) {
+          lastFrameIndex = targetFrameIndex;
+          const exactTimeSec = Math.min(
+            TOTAL_DURATION,
+            targetFrameIndex / TARGET_FPS
+          );
+          renderFrame(exactTimeSec, 1 / TARGET_FPS);
+        }
+
+        if (lastFrameIndex < TOTAL_FRAMES) {
+          requestAnimationFrame(tick);
+        }
+      }
+
+      // Render frame 0 immediately on load and start 24 FPS playback
+      window.addEventListener('load', function () {
+        renderFrame(0, 1 / TARGET_FPS);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

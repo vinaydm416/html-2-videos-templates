@@ -1,0 +1,1179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>How Light Refraction Works — 60s 24FPS Motion Graphic</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      background-color: #090D16;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    canvas {
+      display: block;
+      background-color: #F7F5F0;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. CANVAS & 9:16 LOGICAL RESOLUTION (720 x 1280) @ 24 FPS x 60 SECONDS
+      // =========================================================================
+      const W = 720;
+      const H = 1280;
+      const TARGET_FPS = 24;
+      const FRAME_MS = 1000 / TARGET_FPS; // 41.6667 ms per frame
+      const DURATION = 60.0;
+      const TOTAL_FRAMES = TARGET_FPS * DURATION; // 1440 frames
+
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = W / H;
+        const windowRatio = vw / vh;
+
+        let displayW, displayH;
+        if (windowRatio < targetRatio) {
+          displayW = vw;
+          displayH = vw / targetRatio;
+        } else {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.style.width = `${displayW}px`;
+        canvas.style.height = `${displayH}px`;
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+
+      // =========================================================================
+      // 2. COLOR SYSTEM, EASING & PHYSICS HELPERS
+      // =========================================================================
+      const PAL = {
+        bgLight: '#F7F5F0',
+        bgWarm: '#EFECE4',
+        ink: '#141821',
+        inkSoft: '#4B5563',
+        muted: '#8C95A2',
+        border: '#D6D1C4',
+        airTint: 'rgba(247, 245, 240, 0)',
+        waterTop: 'rgba(14, 165, 233, 0.13)',
+        waterBot: 'rgba(2, 132, 199, 0.24)',
+        waterSurface: '#0284C7',
+        glassFill: 'rgba(56, 189, 248, 0.16)',
+        glassEdge: '#0369A1',
+        sunAmber: '#F59E0B',
+        beamCore: '#FBBF24',
+        beamGlow: 'rgba(251, 191, 36, 0.32)',
+        normalLine: '#64748B',
+        accentCoral: '#E11D48',
+        accentTeal: '#0D9488',
+        accentIndigo: '#4F46E5'
+      };
+
+      const SPECTRUM = [
+        { name: 'RED', color: '#EF4444', n: 1.512 },
+        { name: 'ORANGE', color: '#F97316', n: 1.516 },
+        { name: 'YELLOW', color: '#EAB308', n: 1.520 },
+        { name: 'GREEN', color: '#22C55E', n: 1.525 },
+        { name: 'CYAN', color: '#06B6D4', n: 1.530 },
+        { name: 'BLUE', color: '#3B82F6', n: 1.535 },
+        { name: 'VIOLET', color: '#8B5CF6', n: 1.542 }
+      ];
+
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const smoothstep = (e0, e1, x) => {
+        const t = clamp((x - e0) / (e1 - e0), 0, 1);
+        return t * t * (3 - 2 * t);
+      };
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+      const easeInOutCubic = (t) => {
+        const x = clamp(t, 0, 1);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      };
+      const easeOutBack = (t) => {
+        const x = clamp(t, 0, 1);
+        const c1 = 1.6;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+      };
+      const easeInOutSine = (t) => -(Math.cos(Math.PI * clamp(t, 0, 1)) - 1) / 2;
+
+      function formatTimer(sec) {
+        const s = clamp(Math.floor(sec + 1e-6), 0, 60);
+        const mm = String(Math.floor(s / 60)).padStart(2, '0');
+        const ss = String(s % 60).padStart(2, '0');
+        return `${mm}:${ss} / 01:00`;
+      }
+
+      // =========================================================================
+      // 3. CAMERA RIG, PARALLAX DEPTH & KINETIC TYPOGRAPHY PRIMITIVES
+      // =========================================================================
+      function getCameraTransform(t) {
+        // Continuous non-repetitive cinematic camera choreography across the 60s story:
+        // Act 1 (0-12s): Gentle zoom-in toward water interface
+        // Act 2 (12-26s): Smooth vertical tracking follow down into dense water medium
+        // Act 3 (26-40s): Lateral pan & zoom-in onto Snell's Law normal & angle arcs
+        // Act 4 (40-52s): Macro zoom-out & centered framing for Glass Prism dispersion
+        // Act 5 (52-60s): Hero pull-back & serene natural settle at 60.0s
+        let zoom = 1.0;
+        let panX = 0;
+        let panY = 0;
+
+        if (t < 12.0) {
+          const p = easeInOutSine(t / 12.0);
+          zoom = lerp(0.96, 1.03, p);
+          panX = lerp(-12, 8, p);
+          panY = lerp(18, -10, p);
+        } else if (t < 26.0) {
+          const p = easeInOutCubic((t - 12.0) / 14.0);
+          zoom = lerp(1.03, 1.07, p);
+          panX = lerp(8, -14, p);
+          panY = lerp(-10, -34, p);
+        } else if (t < 40.0) {
+          const p = easeInOutCubic((t - 26.0) / 14.0);
+          zoom = lerp(1.07, 1.10, p);
+          panX = lerp(-14, 16, p);
+          panY = lerp(-34, -18, p);
+        } else if (t < 52.0) {
+          const p = easeInOutCubic((t - 40.0) / 12.0);
+          zoom = lerp(1.10, 1.01, p);
+          panX = lerp(16, 0, p);
+          panY = lerp(-18, 12, p);
+        } else {
+          const p = easeInOutSine((t - 52.0) / 8.0);
+          zoom = lerp(1.01, 1.0, p);
+          panX = 0;
+          panY = lerp(12, 0, p);
+        }
+
+        return { zoom, panX, panY };
+      }
+
+      // Clean background depth layer: subtle drifting optical bokeh & ambient light planes
+      // (Zero grids, zero smoke, zero cluttered waves)
+      function drawParallaxBackdrop(t, cam) {
+        ctx.fillStyle = PAL.bgLight;
+        ctx.fillRect(0, 0, W, H);
+
+        // Soft warm daylight gradient shifting smoothly across the 60-second arc
+        const sunDriftX = W * 0.28 + Math.sin(t * 0.08) * 95 - cam.panX * 0.35;
+        const sunDriftY = H * 0.22 + Math.cos(t * 0.07) * 55 - cam.panY * 0.35;
+
+        const ambientGlow = ctx.createRadialGradient(
+          sunDriftX,
+          sunDriftY,
+          30,
+          sunDriftX,
+          sunDriftY,
+          760
+        );
+        ambientGlow.addColorStop(0, 'rgba(254, 243, 199, 0.72)');
+        ambientGlow.addColorStop(0.55, 'rgba(247, 245, 240, 0.25)');
+        ambientGlow.addColorStop(1, 'rgba(239, 236, 228, 0.65)');
+        ctx.fillStyle = ambientGlow;
+        ctx.fillRect(0, 0, W, H);
+
+        // Minimalist far-depth geometric circles (subtle parallax layer)
+        const depthNodes = [
+          { bx: 140, by: 340, r: 170, depth: 0.22, col: 'rgba(2, 132, 199, 0.032)' },
+          { bx: 590, by: 520, r: 210, depth: 0.30, col: 'rgba(245, 158, 11, 0.035)' },
+          { bx: 240, by: 960, r: 240, depth: 0.18, col: 'rgba(13, 148, 136, 0.030)' }
+        ];
+
+        for (let i = 0; i < depthNodes.length; i++) {
+          const d = depthNodes[i];
+          const nx = d.bx - cam.panX * d.depth + Math.sin(t * 0.12 + i * 2.1) * 16;
+          const ny = d.by - cam.panY * d.depth + Math.cos(t * 0.10 + i * 1.7) * 14;
+          ctx.fillStyle = d.col;
+          ctx.beginPath();
+          ctx.arc(nx, ny, d.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Kinetic Masked Editorial Title Header
+      function drawKineticTitle(kicker, headline, subline, alpha, enterProg) {
+        if (alpha <= 0.005) return;
+        const slideUp = (1 - enterProg) * 28;
+        const ruleW = 180 * enterProg;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(64, 112);
+
+        // Kicker Tag
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.font = '700 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.waterSurface;
+        ctx.fillText(kicker.toUpperCase(), 0, 0);
+
+        // Masked Headline Reveal
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(-8, 14, W - 112, 62);
+        ctx.clip();
+
+        ctx.font = '800 44px Georgia, "Times New Roman", serif';
+        ctx.fillStyle = PAL.ink;
+        ctx.fillText(headline, 0, 44 + slideUp);
+        ctx.restore();
+
+        // Subtitle Reveal
+        ctx.font = '500 19px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = PAL.inkSoft;
+        ctx.fillText(subline, 0, 86 + slideUp * 0.5);
+
+        // Kinetic Accent Rule
+        ctx.fillStyle = PAL.sunAmber;
+        ctx.fillRect(0, 110, ruleW, 3);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 4. EXPRESSIVE CHARACTER & LAB OBSERVER ANIMATION
+      // =========================================================================
+      // Minimalist vector scientist/observer figure interacting naturally with the optical beam
+      function drawObserverCharacter(x, y, t, lookAngle, gestureProg, alpha) {
+        if (alpha <= 0.01) return;
+
+        const breath = Math.sin(t * 1.45) * 2.2;
+        const blinkCycle = (t * 0.72) % 4.1;
+        const isBlink = blinkCycle > 3.88 && blinkCycle < 4.04;
+        const pointAngle = lerp(-0.35, -0.72, easeInOutSine(gestureProg));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(x, y);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // Ground shadow
+        ctx.fillStyle = 'rgba(20, 24, 33, 0.08)';
+        ctx.beginPath();
+        ctx.ellipse(0, 126, 46, 8, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Legs
+        ctx.strokeStyle = PAL.ink;
+        ctx.lineWidth = 8.5;
+        ctx.beginPath();
+        ctx.moveTo(-12, 64);
+        ctx.lineTo(-15, 122);
+        ctx.moveTo(12, 64);
+        ctx.lineTo(15, 122);
+        ctx.stroke();
+
+        // Clean Lab Coat / Torso
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = PAL.ink;
+        ctx.lineWidth = 3.4;
+        ctx.beginPath();
+        ctx.moveTo(-26, 68);
+        ctx.quadraticCurveTo(-28, 6 + breath, 0, 4 + breath);
+        ctx.quadraticCurveTo(28, 6 + breath, 26, 68);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Lapel detail
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-7, 8 + breath);
+        ctx.lineTo(0, 26 + breath);
+        ctx.lineTo(7, 8 + breath);
+        ctx.stroke();
+
+        // Back Arm resting naturally
+        ctx.lineWidth = 6.5;
+        ctx.beginPath();
+        ctx.moveTo(-22, 18 + breath);
+        ctx.quadraticCurveTo(-30, 42, -24, 62);
+        ctx.stroke();
+
+        // Expressive Gesturing Front Arm pointing toward the refracted light ray
+        ctx.save();
+        ctx.translate(20, 18 + breath);
+        ctx.rotate(pointAngle);
+        ctx.lineWidth = 6.5;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(24, 4);
+        ctx.lineTo(46, -2);
+        ctx.stroke();
+
+        // Hand
+        ctx.fillStyle = '#FFFFFF';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(49, -2, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // Head tracking the light beam
+        ctx.save();
+        ctx.translate(2, -26 + breath * 1.1);
+        ctx.rotate(clamp(lookAngle * 0.22, -0.18, 0.22));
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = PAL.ink;
+        ctx.lineWidth = 3.4;
+        ctx.beginPath();
+        ctx.arc(0, 0, 24, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Minimalist Glasses & Expressive Eyes
+        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = PAL.ink;
+        ctx.beginPath();
+        ctx.arc(4, -2, 6.5, 0, Math.PI * 2);
+        ctx.arc(18, -2, 6.5, 0, Math.PI * 2);
+        ctx.moveTo(10.5, -2);
+        ctx.lineTo(11.5, -2);
+        ctx.stroke();
+
+        if (isBlink) {
+          ctx.beginPath();
+          ctx.moveTo(1, -2);
+          ctx.lineTo(7, -2);
+          ctx.moveTo(15, -2);
+          ctx.lineTo(21, -2);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = PAL.ink;
+          ctx.beginPath();
+          ctx.arc(5.5, -2, 2.2, 0, Math.PI * 2);
+          ctx.arc(19.5, -2, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Subtle warm smile
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(11, 6, 5, 0.15 * Math.PI, 0.85 * Math.PI);
+        ctx.stroke();
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. OPTICAL RAY & WAVEFRONT RENDERING HELPERS (WITH MOTION BLUR TRAIL)
+      // =========================================================================
+      function drawLightBeam(x1, y1, x2, y2, color, width, t, speed, alpha, showPhotons) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.lineCap = 'round';
+
+        // Soft outer luminous bloom
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = alpha * 0.26;
+        ctx.lineWidth = width * 2.8;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        // Crisp core ray
+        ctx.globalAlpha = alpha * 0.95;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        // Traveling photon wave-packets with subtle motion-blur streaks
+        if (showPhotons) {
+          const dx = x2 - x1;
+          const dy = y2 - y1;
+          const len = Math.hypot(dx, dy) || 1;
+          const ux = dx / len;
+          const uy = dy / len;
+          const spacing = 58;
+          const count = Math.max(1, Math.floor(len / spacing));
+          const offset = (t * speed) % spacing;
+
+          for (let i = 0; i <= count; i++) {
+            const dist = offset + i * spacing;
+            if (dist > len - 6) continue;
+            const px = x1 + ux * dist;
+            const py = y1 + uy * dist;
+            const tailLen = Math.min(dist, speed * 0.085);
+
+            // Motion blur tail
+            const grad = ctx.createLinearGradient(
+              px,
+              py,
+              px - ux * tailLen,
+              py - uy * tailLen
+            );
+            grad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+            grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+
+            ctx.strokeStyle = grad;
+            ctx.lineWidth = width * 0.7;
+            ctx.beginPath();
+            ctx.moveTo(px, py);
+            ctx.lineTo(px - ux * tailLen, py - uy * tailLen);
+            ctx.stroke();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // Draw angle arc & degree label at boundary normal
+      function drawAngleArc(cx, cy, r, startAng, endAng, label, color, alpha) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Shaded sector
+        ctx.fillStyle = color;
+        ctx.globalAlpha = alpha * 0.14;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, r, startAng, endAng, endAng < startAng);
+        ctx.closePath();
+        ctx.fill();
+
+        // Crisp arc stroke
+        ctx.globalAlpha = alpha * 0.9;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, startAng, endAng, endAng < startAng);
+        ctx.stroke();
+
+        // Mid-angle label
+        const midAng = (startAng + endAng) * 0.5;
+        const lx = cx + Math.cos(midAng) * (r + 28);
+        const ly = cy + Math.sin(midAng) * (r + 28);
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '700 16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = color;
+        ctx.fillText(label, lx, ly);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. CONTINUOUS 5-ACT VISUAL STORYTELLING SCENES (0s -> 60s)
+      // =========================================================================
+
+      // --- ACT 1 & 2 & 3 (0s -> 40s): AIR-TO-WATER BOUNDARY, WAVEFRONTS & SNELL'S LAW ---
+      function renderBoundaryActs(t, alpha) {
+        if (alpha <= 0.005) return;
+
+        // Smooth continuous morphing across the first 40 seconds:
+        // Phase A (0-12s): Light Ray Enters Water & Bends Toward Normal
+        // Phase B (12-26s): Why It Bends — Wavefront Slowdown (c -> c/n)
+        // Phase C (26-40s): Snell's Law Live Angle Sweep (n1 sin θ1 = n2 sin θ2)
+        const act1Alpha = 1.0 - smoothstep(11.0, 12.6, t);
+        const act2Alpha = smoothstep(11.2, 12.8, t) * (1.0 - smoothstep(25.0, 26.6, t));
+        const act3Alpha = smoothstep(25.2, 26.8, t);
+
+        if (act1Alpha > 0.01) {
+          drawKineticTitle(
+            '01 · OPTICAL PHYSICS',
+            'Light Refraction',
+            'How light bends when entering a denser medium',
+            alpha * act1Alpha,
+            easeOutCubic(clamp(t / 1.4, 0, 1))
+          );
+        } else if (act2Alpha > 0.01) {
+          drawKineticTitle(
+            '02 · WAVEFRONT MECHANISM',
+            'Why Light Bends',
+            'Light slows down in water (n = 1.33), pivoting its path',
+            alpha * act2Alpha,
+            easeOutCubic(clamp((t - 11.4) / 1.4, 0, 1))
+          );
+        } else if (act3Alpha > 0.01) {
+          drawKineticTitle(
+            '03 · SNELL’S LAW',
+            'n₁ sin(θ₁) = n₂ sin(θ₂)',
+            'Exact angle bending governed by refractive index',
+            alpha * act3Alpha,
+            easeOutCubic(clamp((t - 25.4) / 1.4, 0, 1))
+          );
+        }
+
+        // Optical Tank / Air-Water Boundary Geometry
+        const tankX = 64;
+        const tankW = W - 128; // 592px
+        const boundaryY = 650;
+        const tankBotY = 1095;
+        const hitX = W * 0.50; // Exact point where beam strikes surface
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Medium 1 Label: AIR (n = 1.00)
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.font = '700 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.inkSoft;
+        ctx.fillText('MEDIUM 1 // AIR (n₁ = 1.00)', tankX + 16, 336);
+        ctx.font = '500 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.muted;
+        ctx.fillText('v ≈ 3.00 × 10⁸ m/s', tankX + 16, 360);
+
+        // Medium 2: Translucent Refractive Water Volume (y: boundaryY -> tankBotY)
+        const waterGrad = ctx.createLinearGradient(0, boundaryY, 0, tankBotY);
+        waterGrad.addColorStop(0, PAL.waterTop);
+        waterGrad.addColorStop(1, PAL.waterBot);
+
+        ctx.fillStyle = waterGrad;
+        ctx.beginPath();
+        ctx.roundRect(tankX, boundaryY, tankW, tankBotY - boundaryY, [0, 0, 22, 22]);
+        ctx.fill();
+
+        // Clean Refractive Meniscus Interface Line
+        ctx.strokeStyle = PAL.waterSurface;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(tankX, boundaryY);
+        ctx.lineTo(tankX + tankW, boundaryY);
+        ctx.stroke();
+
+        // Medium 2 Label: WATER (n = 1.33)
+        ctx.textAlign = 'left';
+        ctx.font = '700 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.waterSurface;
+        ctx.fillText('MEDIUM 2 // WATER (n₂ = 1.33)', tankX + 16, tankBotY - 52);
+        ctx.font = '500 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.inkSoft;
+        ctx.fillText('v ≈ 2.25 × 10⁸ m/s (25% slower)', tankX + 16, tankBotY - 28);
+
+        // Vertical Dashed Normal Line perpendicular to interface
+        const normalTopY = 395;
+        const normalBotY = 1010;
+        ctx.save();
+        ctx.setLineDash([7, 7]);
+        ctx.strokeStyle = PAL.normalLine;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(hitX, normalTopY);
+        ctx.lineTo(hitX, normalBotY);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.textAlign = 'center';
+        ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.normalLine;
+        ctx.fillText('NORMAL (90°)', hitX, normalTopY - 14);
+
+        // Dynamic Incident Angle θ1 (radians from normal):
+        // Smooth organic sweep during Act 1 & Act 2, and full wide sweep during Act 3 (Snell's Law)
+        let theta1Deg = 46;
+        if (t < 26.0) {
+          theta1Deg = 44 + Math.sin(t * 0.35) * 6;
+        } else {
+          // Continuous non-robotic angle exploration from 22° up to 64°
+          const p = (t - 26.0) / 14.0;
+          theta1Deg = 44 + Math.sin(p * Math.PI * 1.65) * 21;
+        }
+
+        const n1 = 1.00;
+        const n2 = 1.33;
+        const theta1 = (theta1Deg * Math.PI) / 180;
+        const sinTheta2 = (n1 / n2) * Math.sin(theta1);
+        const theta2 = Math.asin(clamp(sinTheta2, -1, 1));
+        const theta2Deg = (theta2 * 180) / Math.PI;
+
+        // Calculate Incident Ray Start (Upper-Left) and Refracted Ray End (Lower-Right)
+        const rayLenIn = 275;
+        const srcX = hitX - Math.sin(theta1) * rayLenIn;
+        const srcY = boundaryY - Math.cos(theta1) * rayLenIn;
+
+        const rayLenOut = 355;
+        const dstX = hitX + Math.sin(theta2) * rayLenOut;
+        const dstY = boundaryY + Math.cos(theta2) * rayLenOut;
+
+        // Subtle Partial Fresnel Reflection Ray (Upper-Right)
+        const refX = hitX + Math.sin(theta1) * 210;
+        const refY = boundaryY - Math.cos(theta1) * 210;
+        drawLightBeam(
+          hitX,
+          boundaryY,
+          refX,
+          refY,
+          PAL.beamCore,
+          2.2,
+          t,
+          170,
+          0.28,
+          false
+        );
+
+        // Primary Incident Beam in Air (Faster speed = 175 px/s)
+        drawLightBeam(
+          srcX,
+          srcY,
+          hitX,
+          boundaryY,
+          PAL.beamCore,
+          5.6,
+          t,
+          175,
+          1.0,
+          true
+        );
+
+        // Refracted Beam in Water (Slower speed = 175 / 1.33 = 131 px/s!)
+        drawLightBeam(
+          hitX,
+          boundaryY,
+          dstX,
+          dstY,
+          PAL.sunAmber,
+          5.6,
+          t,
+          131,
+          1.0,
+          true
+        );
+
+        // ---------------------------------------------------------------------
+        // ACT 2 OVERLAY: PERPENDICULAR WAVEFRONTS SHOWING VELOCITY SLOWDOWN
+        // ---------------------------------------------------------------------
+        if (act2Alpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = alpha * act2Alpha;
+
+          // Incident wavefront bars perpendicular to incident ray
+          const inDirX = Math.sin(theta1);
+          const inDirY = Math.cos(theta1);
+          const inPerpX = Math.cos(theta1);
+          const inPerpY = -Math.sin(theta1);
+
+          const waveStepAir = 38;
+          const waveOffset = (t * 68) % waveStepAir;
+
+          ctx.strokeStyle = PAL.accentIndigo;
+          ctx.lineWidth = 2.6;
+          for (let d = waveOffset; d < rayLenIn; d += waveStepAir) {
+            const wx = srcX + inDirX * d;
+            const wy = srcY + inDirY * d;
+            const halfSpan = 28;
+            const xA = wx - inPerpX * halfSpan;
+            const yA = wy - inPerpY * halfSpan;
+            const xB = wx + inPerpX * halfSpan;
+            const yB = wy + inPerpY * halfSpan;
+
+            // Clip right side at water boundary so wavefront bends cleanly!
+            ctx.beginPath();
+            ctx.moveTo(xA, Math.min(yA, boundaryY));
+            ctx.lineTo(xB, Math.min(yB, boundaryY));
+            ctx.stroke();
+          }
+
+          // Refracted compressed wavefront bars perpendicular to refracted ray
+          // Wavelength compresses by factor n2 = 1.33!
+          const outDirX = Math.sin(theta2);
+          const outDirY = Math.cos(theta2);
+          const outPerpX = Math.cos(theta2);
+          const outPerpY = -Math.sin(theta2);
+
+          const waveStepWater = waveStepAir / n2;
+          const waterOffset = (t * (68 / n2)) % waveStepWater;
+
+          ctx.strokeStyle = PAL.accentTeal;
+          ctx.lineWidth = 2.6;
+          for (let d = waterOffset; d < rayLenOut; d += waveStepWater) {
+            const wx = hitX + outDirX * d;
+            const wy = boundaryY + outDirY * d;
+            const halfSpan = 28;
+            const xA = wx - outPerpX * halfSpan;
+            const yA = wy - outPerpY * halfSpan;
+            const xB = wx + outPerpX * halfSpan;
+            const yB = wy + outPerpY * halfSpan;
+
+            ctx.beginPath();
+            ctx.moveTo(xA, Math.max(yA, boundaryY));
+            ctx.lineTo(xB, Math.max(yB, boundaryY));
+            ctx.stroke();
+          }
+
+          // Callout annotation on wavefront compression
+          ctx.textAlign = 'right';
+          ctx.font = '700 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = PAL.accentIndigo;
+          ctx.fillText('λ₁ = WIDE WAVEFRONTS', tankX + tankW - 18, boundaryY - 26);
+
+          ctx.fillStyle = PAL.accentTeal;
+          ctx.fillText('λ₂ = λ₁ / n (COMPRESSED)', tankX + tankW - 18, boundaryY + 30);
+
+          ctx.restore();
+        }
+
+        // ---------------------------------------------------------------------
+        // ANGLE ARCS θ1 (INCIDENCE) & θ2 (REFRACTION)
+        // ---------------------------------------------------------------------
+        const arcAlpha = Math.max(act1Alpha * 0.75, act3Alpha);
+        // θ1 arc between upward normal (-PI/2) and incident ray (-PI/2 - theta1)
+        drawAngleArc(
+          hitX,
+          boundaryY,
+          76,
+          -Math.PI / 2 - theta1,
+          -Math.PI / 2,
+          `θ₁ = ${theta1Deg.toFixed(0)}°`,
+          PAL.accentCoral,
+          alpha * arcAlpha
+        );
+
+        // θ2 arc between downward normal (+PI/2) and refracted ray (+PI/2 - theta2)
+        drawAngleArc(
+          hitX,
+          boundaryY,
+          92,
+          Math.PI / 2 - theta2,
+          Math.PI / 2,
+          `θ₂ = ${theta2Deg.toFixed(0)}°`,
+          PAL.accentTeal,
+          alpha * arcAlpha
+        );
+
+        // ---------------------------------------------------------------------
+        // ACT 3 LIVE SNELL'S LAW FORMULA READOUT BAR
+        // ---------------------------------------------------------------------
+        if (act3Alpha > 0.01) {
+          const sin1 = Math.sin(theta1);
+          const sin2 = Math.sin(theta2);
+          ctx.save();
+          ctx.globalAlpha = alpha * act3Alpha;
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.strokeStyle = PAL.border;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.roundRect(tankX + 34, 1126, tankW - 68, 66, 14);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = '700 18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = PAL.ink;
+          ctx.fillText(
+            `1.00 × sin(${theta1Deg.toFixed(0)}°) = 1.33 × sin(${theta2Deg.toFixed(0)}°)`,
+            W / 2,
+            1148
+          );
+          ctx.font = '600 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = PAL.accentTeal;
+          ctx.fillText(
+            `${sin1.toFixed(3)}  ≡  ${(1.33 * sin2).toFixed(3)}   (θ₂ < θ₁)`,
+            W / 2,
+            1172
+          );
+          ctx.restore();
+        }
+
+        // Optical Emitter Lens Node at Source Point
+        ctx.save();
+        ctx.translate(srcX, srcY);
+        ctx.rotate(Math.PI / 2 - theta1);
+        ctx.fillStyle = PAL.ink;
+        ctx.beginPath();
+        ctx.roundRect(-22, -14, 44, 28, 8);
+        ctx.fill();
+        ctx.fillStyle = PAL.beamCore;
+        ctx.beginPath();
+        ctx.arc(18, 0, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Bright Refraction Node at Interface Hit Point
+        const hitPulse = 1 + Math.sin(t * 5.0) * 0.14;
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.35)';
+        ctx.beginPath();
+        ctx.arc(hitX, boundaryY, 15 * hitPulse, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = PAL.sunAmber;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(hitX, boundaryY, 6.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Expressive Character Observer standing cleanly on left margin during Act 1
+        drawObserverCharacter(
+          118,
+          524,
+          t,
+          theta1 - 0.5,
+          clamp(t / 6.0, 0, 1),
+          alpha * act1Alpha
+        );
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. ACT 4 & 5 (40s -> 60s): GLASS PRISM DISPERSION & NATURAL COMPLETION
+      // =========================================================================
+      function renderPrismActs(t, alpha) {
+        if (alpha <= 0.005) return;
+        const localT = clamp(t - 40.0, 0, 20.0);
+
+        const act4Alpha = 1.0 - smoothstep(11.2, 12.8, localT);
+        const act5Alpha = smoothstep(11.4, 13.0, localT);
+
+        // Smooth natural settling deceleration in final 2.5 seconds (57.5s -> 60.0s)
+        const settleEase = 1.0 - 0.72 * easeInOutSine(clamp((t - 57.5) / 2.5, 0, 1));
+
+        if (act4Alpha > 0.01) {
+          drawKineticTitle(
+            '04 · CHROMATIC DISPERSION',
+            'Prism & Spectrum',
+            'Each wavelength bends at a slightly different angle',
+            alpha * act4Alpha,
+            easeOutCubic(clamp(localT / 1.4, 0, 1))
+          );
+        } else if (act5Alpha > 0.01) {
+          drawKineticTitle(
+            '05 · KEY PRINCIPLE',
+            'Speed Shapes Light',
+            'Change in medium density bends and separates light',
+            alpha * act5Alpha,
+            easeOutCubic(clamp((localT - 11.4) / 1.4, 0, 1))
+          );
+        }
+
+        const prismCx = W * 0.44;
+        const prismCy = 665;
+        const prismSize = 270;
+        const tilt = Math.sin(localT * 0.35) * 0.035 * settleEase;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Equilateral Glass Prism Vertices
+        const hTri = (Math.sqrt(3) / 2) * prismSize;
+        const localPts = [
+          { x: 0, y: -hTri * 0.62 },               // Top apex
+          { x: -prismSize * 0.5, y: hTri * 0.38 }, // Bottom-left
+          { x: prismSize * 0.5, y: hTri * 0.38 }   // Bottom-right
+        ];
+
+        const rotPt = (pt) => ({
+          x: prismCx + pt.x * Math.cos(tilt) - pt.y * Math.sin(tilt),
+          y: prismCy + pt.x * Math.sin(tilt) + pt.y * Math.cos(tilt)
+        });
+
+        const vTop = rotPt(localPts[0]);
+        const vLeft = rotPt(localPts[1]);
+        const vRight = rotPt(localPts[2]);
+
+        // Left face entry point (48% down left slope) & Right face exit base
+        const entryPt = {
+          x: lerp(vTop.x, vLeft.x, 0.48),
+          y: lerp(vTop.y, vLeft.y, 0.48)
+        };
+
+        // Incoming White Light Beam from Left
+        const beamStartX = 48;
+        const beamStartY = entryPt.y + 52 + Math.sin(localT * 0.5) * 10 * settleEase;
+
+        // Draw incoming bright white-gold beam
+        drawLightBeam(
+          beamStartX,
+          beamStartY,
+          entryPt.x,
+          entryPt.y,
+          '#FFFFFF',
+          7.0,
+          t,
+          185 * settleEase + 40,
+          1.0,
+          true
+        );
+        // Subtle warm golden core on incoming white beam for contrast on light canvas
+        drawLightBeam(
+          beamStartX,
+          beamStartY,
+          entryPt.x,
+          entryPt.y,
+          PAL.beamCore,
+          2.6,
+          t,
+          185 * settleEase + 40,
+          0.95,
+          false
+        );
+
+        // Refracted Spectral Fan Inside and Emerging from Right Prism Face
+        const fanReveal = easeOutCubic(clamp((localT - 0.5) / 2.2, 0, 1));
+        for (let i = 0; i < SPECTRUM.length; i++) {
+          const band = SPECTRUM[i];
+          const frac = i / (SPECTRUM.length - 1); // 0 = Red (bends least), 1 = Violet (bends most)
+
+          // Exit point along right face of prism
+          const exitT = lerp(0.46, 0.64, frac);
+          const exitPt = {
+            x: lerp(vTop.x, vRight.x, exitT),
+            y: lerp(vTop.y, vRight.y, exitT)
+          };
+
+          // Internal dispersion ray from entryPt -> exitPt
+          const curExitX = lerp(entryPt.x, exitPt.x, clamp(fanReveal * 1.6, 0, 1));
+          const curExitY = lerp(entryPt.y, exitPt.y, clamp(fanReveal * 1.6, 0, 1));
+
+          drawLightBeam(
+            entryPt.x,
+            entryPt.y,
+            curExitX,
+            curExitY,
+            band.color,
+            3.4,
+            t,
+            125,
+            0.85,
+            false
+          );
+
+          // External dispersed rainbow ray fanning out to the right edge
+          if (fanReveal > 0.45) {
+            const outProg = clamp((fanReveal - 0.45) / 0.55, 0, 1);
+            const outAngle = lerp(0.16, 0.56, frac) + tilt * 1.4;
+            const outLen = 360 * outProg;
+            const farX = exitPt.x + Math.cos(outAngle) * outLen;
+            const farY = exitPt.y + Math.sin(outAngle) * outLen;
+
+            drawLightBeam(
+              exitPt.x,
+              exitPt.y,
+              farX,
+              farY,
+              band.color,
+              5.4,
+              t,
+              155 - i * 4,
+              0.92,
+              true
+            );
+          }
+        }
+
+        // Translucent Crown Glass Prism Body (rendered over internal rays for optical depth)
+        const prismGrad = ctx.createLinearGradient(vLeft.x, vTop.y, vRight.x, vRight.y);
+        prismGrad.addColorStop(0, 'rgba(224, 242, 254, 0.56)');
+        prismGrad.addColorStop(0.5, 'rgba(186, 230, 253, 0.28)');
+        prismGrad.addColorStop(1, 'rgba(125, 211, 252, 0.48)');
+
+        ctx.fillStyle = prismGrad;
+        ctx.strokeStyle = PAL.glassEdge;
+        ctx.lineWidth = 3.2;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(vTop.x, vTop.y);
+        ctx.lineTo(vRight.x, vRight.y);
+        ctx.lineTo(vLeft.x, vLeft.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Crisp Specular Glass Edge Highlight
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(lerp(vTop.x, vLeft.x, 0.08), lerp(vTop.y, vLeft.y, 0.08));
+        ctx.lineTo(lerp(vTop.x, vLeft.x, 0.88), lerp(vTop.y, vLeft.y, 0.88));
+        ctx.stroke();
+
+        // Clean Refractive Index Annotations
+        ctx.textAlign = 'center';
+        ctx.font = '700 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.glassEdge;
+        ctx.fillText('CROWN GLASS (n ≈ 1.52)', prismCx, vLeft.y + 34);
+
+        // Wavelength callouts for Red vs Violet dispersion
+        if (fanReveal > 0.7) {
+          const labelA = clamp((fanReveal - 0.7) / 0.3, 0, 1);
+          ctx.save();
+          ctx.globalAlpha = alpha * labelA;
+          ctx.textAlign = 'right';
+          ctx.font = '700 13.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = '#EF4444';
+          ctx.fillText('RED (700 nm) · BENDS LEAST', W - 48, 636);
+
+          ctx.fillStyle = '#8B5CF6';
+          ctx.fillText('VIOLET (400 nm) · BENDS MOST', W - 48, 868);
+          ctx.restore();
+        }
+
+        // Act 5 Final Summary Strip (Bottom Clean Editorial Takeaways)
+        if (act5Alpha > 0.01) {
+          const sumProg = easeOutCubic(clamp((localT - 11.8) / 1.6, 0, 1));
+          ctx.save();
+          ctx.globalAlpha = alpha * act5Alpha * sumProg;
+          const sy = 965 + (1 - sumProg) * 20;
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.strokeStyle = PAL.border;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.roundRect(64, sy, W - 128, 174, 16);
+          ctx.fill();
+          ctx.stroke();
+
+          const takeaways = [
+            { tag: '01', text: 'Light changes speed across different media', col: PAL.sunAmber },
+            { tag: '02', text: 'Higher refractive index (n) bends light toward normal', col: PAL.waterSurface },
+            { tag: '03', text: 'Shorter wavelengths bend more, creating spectra', col: PAL.accentIndigo }
+          ];
+
+          for (let k = 0; k < takeaways.length; k++) {
+            const item = takeaways[k];
+            const iy = sy + 36 + k * 50;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.font = '700 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+            ctx.fillStyle = item.col;
+            ctx.fillText(item.tag, 92, iy);
+
+            ctx.font = '600 17.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+            ctx.fillStyle = PAL.ink;
+            ctx.fillText(item.text, 134, iy);
+          }
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 8. FIXED TOP PROGRESS BAR & SYNCHRONIZED 00:00 / 01:00 TIMER HUD
+      // =========================================================================
+      function drawTopHUD(t, progress) {
+        // Full-width top edge progress track (y = 0, h = 5px)
+        ctx.fillStyle = 'rgba(20, 24, 33, 0.10)';
+        ctx.fillRect(0, 0, W, 5);
+
+        const fillW = W * clamp(progress, 0, 1);
+        const barGrad = ctx.createLinearGradient(0, 0, Math.max(1, fillW), 0);
+        barGrad.addColorStop(0, PAL.sunAmber);
+        barGrad.addColorStop(0.55, PAL.waterSurface);
+        barGrad.addColorStop(1, PAL.accentIndigo);
+
+        ctx.fillStyle = barGrad;
+        ctx.fillRect(0, 0, fillW, 5);
+
+        if (progress > 0.002 && progress < 0.999) {
+          ctx.fillStyle = PAL.ink;
+          ctx.fillRect(fillW - 3, 0, 3, 5);
+        }
+
+        // Running Elapsed Timer (`00:00 / 01:00` -> `01:00 / 01:00`) at top right
+        const timerStr = formatTimer(t);
+        ctx.save();
+        ctx.font = '700 16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = 'rgba(20, 24, 33, 0.72)';
+        ctx.fillText(timerStr, W - 24, 16);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 9. MASTER 24 FPS RENDER LOOP & 60-SECOND SYNCHRONIZED TIMELINE
+      // =========================================================================
+      function renderFrame(frameIndex) {
+        const clampedFrame = clamp(frameIndex, 0, TOTAL_FRAMES);
+        const t = clampedFrame / TARGET_FPS; // Exact discrete 24fps time (0.000s -> 60.000s)
+        const progress = clampedFrame / TOTAL_FRAMES;
+
+        const cam = getCameraTransform(t);
+
+        // 1. Parallax Light Background (no grids, smoke, or borders)
+        drawParallaxBackdrop(t, cam);
+
+        // 2. Apply Smooth Cinematic Camera Zoom & Pan
+        ctx.save();
+        ctx.translate(W / 2 + cam.panX, H / 2 + cam.panY);
+        ctx.scale(cam.zoom, cam.zoom);
+        ctx.translate(-W / 2, -H / 2);
+
+        // Seamless Morphing Transition at t = 40.0s between Boundary Optics & Prism Dispersion
+        const boundaryAlpha = 1.0 - smoothstep(39.0, 41.0, t);
+        const prismAlpha = smoothstep(39.0, 41.0, t);
+
+        renderBoundaryActs(t, boundaryAlpha);
+        renderPrismActs(t, prismAlpha);
+
+        ctx.restore();
+
+        // 3. Fixed Top Progress Bar & Synchronized 00:00 / 01:00 Timer
+        drawTopHUD(t, progress);
+      }
+
+      let startTime = null;
+      let currentFrame = -1;
+
+      function tick(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+
+        const elapsedMs = now - startTime;
+        const targetFrame = Math.min(TOTAL_FRAMES, Math.floor(elapsedMs / FRAME_MS));
+
+        if (targetFrame > currentFrame) {
+          currentFrame = targetFrame;
+          renderFrame(currentFrame);
+        }
+
+        if (currentFrame < TOTAL_FRAMES) {
+          requestAnimationFrame(tick);
+        }
+      }
+
+      window.addEventListener('load', function () {
+        currentFrame = 0;
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

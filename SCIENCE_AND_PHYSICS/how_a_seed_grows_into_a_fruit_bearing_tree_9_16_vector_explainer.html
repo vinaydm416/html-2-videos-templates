@@ -1,0 +1,1054 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>How a Seed Grows Into a Fruit-Bearing Tree</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #161A17;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      display: block;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="explainerCanvas"></canvas>
+
+  <script>
+    /**
+     * ============================================================================
+     * HOW A SEED GROWS INTO A FRUIT-BEARING TREE — 9:16 FLAT VECTOR EXPLAINER
+     * ============================================================================
+     * - Logical Resolution: 720 x 1280 (9:16 Vertical Format)
+     * - Deterministic Timeline: 24 FPS, 60.0s Loop (1,440 Total Frames)
+     * - Aesthetic: Clean geometric-organic flat vector shapes, smooth edges,
+     *   layered botanical greens, warm golden yellows, soft oranges, creamy whites,
+     *   and minimal soft shadows. Zero grids, waves, particles, or clutter.
+     */
+
+    const canvas = document.getElementById('explainerCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const LOGICAL_W = 720;
+    const LOGICAL_H = 1280;
+    const FPS = 24;
+    const DURATION_SEC = 60;
+    const TOTAL_FRAMES = FPS * DURATION_SEC; // 1440 frames
+
+    // Harmonious Botanical Color Palette
+    const PALETTE = {
+      bgTop: '#FBF7EF',
+      bgBottom: '#EDF2E6',
+      backdropArch: '#FFFDF8',
+      // Botanical Greens
+      forestDeep: '#1F5E3B',
+      leafEmerald: '#2F855A',
+      sproutMint: '#68B87E',
+      // Warm Golden Yellows
+      sunMarigold: '#F4B942',
+      butterGold: '#FAD478',
+      // Soft Oranges
+      terracottaApricot: '#EB7D44',
+      peachOrange: '#F59E6C',
+      // Creamy Whites & Soft Earth Tones
+      creamyIvory: '#FFFDF8',
+      soilUmber: '#7A5238',
+      soilDark: '#5D3D29',
+      terracottaMound: '#C97A53',
+      // Typography
+      inkCharcoal: '#1A3626',
+      inkMuted: 'rgba(26, 54, 38, 0.56)'
+    };
+
+    // High-DPI responsive 9:16 viewport fitting
+    function resizeCanvas() {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const targetAspect = LOGICAL_W / LOGICAL_H;
+      const viewAspect = vw / vh;
+
+      let cssW, cssH;
+      if (viewAspect > targetAspect) {
+        cssH = vh;
+        cssW = vh * targetAspect;
+      } else {
+        cssW = vw;
+        cssH = vw / targetAspect;
+      }
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.style.width = `${Math.floor(cssW)}px`;
+      canvas.style.height = `${Math.floor(cssH)}px`;
+      canvas.width = Math.floor(LOGICAL_W * dpr);
+      canvas.height = Math.floor(LOGICAL_H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // ============================================================================
+    // DETERMINISTIC EASING & INTERPOLATION UTILITIES
+    // ============================================================================
+
+    function clamp01(v) {
+      return v < 0 ? 0 : v > 1 ? 1 : v;
+    }
+
+    function lerp(a, b, t) {
+      return a + (b - a) * t;
+    }
+
+    function smoothstep(edge0, edge1, x) {
+      const t = clamp01((x - edge0) / (edge1 - edge0));
+      return t * t * (3 - 2 * t);
+    }
+
+    function easeOutCubic(t) {
+      t = clamp01(t);
+      return 1 - Math.pow(1 - t, 3);
+    }
+
+    function easeInOutCubic(t) {
+      t = clamp01(t);
+      return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    }
+
+    function easeOutBack(t) {
+      t = clamp01(t);
+      const c1 = 1.55;
+      const c3 = c1 + 1;
+      return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    }
+
+    // ============================================================================
+    // CLEAN SHADOW & GRADIENT HELPERS
+    // ============================================================================
+
+    function applySoftShadow(blur = 22, offsetY = 10, color = 'rgba(31, 94, 59, 0.10)') {
+      ctx.shadowColor = color;
+      ctx.shadowBlur = blur;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = offsetY;
+    }
+
+    function resetShadow() {
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+    }
+
+    // ============================================================================
+    // MODULAR FLAT-VECTOR BOTANICAL ARTWORK COMPONENTS
+    // ============================================================================
+
+    /**
+     * 1. Warm Golden Sun & Smooth Concentric Geometric Light Halos (No waves/particles)
+     */
+    function drawSunAndHalos(x, y, radius, haloIntensity, tSec) {
+      ctx.save();
+      ctx.translate(x, y);
+
+      // Gentle breathing pulse for concentric circles
+      const pulse1 = 1 + Math.sin(tSec * 1.4) * 0.025;
+      const pulse2 = 1 + Math.cos(tSec * 1.1) * 0.03;
+
+      if (haloIntensity > 0.01) {
+        // Outer soft golden halo disc
+        ctx.fillStyle = `rgba(250, 212, 120, ${0.14 * haloIntensity})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 2.55 * pulse2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Middle warm marigold halo disc
+        ctx.fillStyle = `rgba(244, 185, 66, ${0.18 * haloIntensity})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 1.82 * pulse1, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Inner crisp light ring
+        ctx.strokeStyle = `rgba(255, 253, 248, ${0.55 * haloIntensity})`;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 1.38 * pulse1, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Core Sun Disc with smooth gradient
+      applySoftShadow(28, 12, 'rgba(244, 185, 66, 0.24)');
+      const sunGrad = ctx.createLinearGradient(-radius * 0.6, -radius * 0.7, radius * 0.7, radius * 0.8);
+      sunGrad.addColorStop(0, PALETTE.butterGold);
+      sunGrad.addColorStop(1, PALETTE.sunMarigold);
+      ctx.fillStyle = sunGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
+      ctx.fill();
+      resetShadow();
+
+      // Subtle top-left crescent highlight
+      ctx.strokeStyle = 'rgba(255, 253, 248, 0.55)';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, radius * 0.78, Math.PI * 1.12, Math.PI * 1.48);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    /**
+     * 2. Smooth Botanical Leaf with Gradient, Rim Highlight & Midrib Vein
+     */
+    function drawBotanicalLeaf(opts) {
+      const {
+        x, y, length, width, angle,
+        colorStart, colorEnd,
+        bend = 0,
+        shadow = true
+      } = opts;
+
+      if (length <= 0.5 || width <= 0.5) return;
+
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+
+      if (shadow) {
+        applySoftShadow(16, 8, 'rgba(31, 94, 59, 0.11)');
+      }
+
+      const grad = ctx.createLinearGradient(0, 0, 0, -length);
+      grad.addColorStop(0, colorStart);
+      grad.addColorStop(1, colorEnd);
+      ctx.fillStyle = grad;
+
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(
+        -width * 0.85 + bend, -length * 0.28,
+        -width * 0.65 + bend, -length * 0.75,
+        bend * 0.5, -length
+      );
+      ctx.bezierCurveTo(
+        width * 0.65 + bend, -length * 0.75,
+        width * 0.85 + bend, -length * 0.28,
+        0, 0
+      );
+      ctx.closePath();
+      ctx.fill();
+      resetShadow();
+
+      // Gentle upper-left rim highlight
+      ctx.strokeStyle = 'rgba(255, 253, 248, 0.30)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-width * 0.18, -length * 0.14);
+      ctx.bezierCurveTo(
+        -width * 0.68 + bend, -length * 0.36,
+        -width * 0.52 + bend, -length * 0.72,
+        bend * 0.45, -length * 0.92
+      );
+      ctx.stroke();
+
+      // Clean center midrib vein
+      ctx.strokeStyle = 'rgba(255, 253, 248, 0.38)';
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, -length * 0.08);
+      ctx.quadraticCurveTo(bend * 0.4, -length * 0.5, bend * 0.45, -length * 0.86);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    /**
+     * 3. Rounded Apricot-Orange Seed & Taproot System (Scene 1 -> Scene 2)
+     */
+    function drawSeedAndTaproot(cx, seedY, seedScale, rootProgress, seedAlpha) {
+      if (seedAlpha <= 0.01 || seedScale <= 0.01) return;
+
+      ctx.save();
+      ctx.globalAlpha = seedAlpha;
+      ctx.translate(cx, seedY);
+
+      // Taproot emerging downward into soil
+      if (rootProgress > 0.01) {
+        const rootLen = 115 * easeOutCubic(rootProgress);
+        ctx.strokeStyle = PALETTE.butterGold;
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(0, 18 * seedScale);
+        ctx.bezierCurveTo(
+          -14, 18 * seedScale + rootLen * 0.38,
+          16, 18 * seedScale + rootLen * 0.72,
+          -4, 18 * seedScale + rootLen
+        );
+        ctx.stroke();
+
+        // Lateral rootlets
+        if (rootProgress > 0.35) {
+          const lat1 = clamp01((rootProgress - 0.35) / 0.45);
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.moveTo(-5, 18 * seedScale + rootLen * 0.36);
+          ctx.quadraticCurveTo(-24 * lat1, 18 * seedScale + rootLen * 0.48, -36 * lat1, 18 * seedScale + rootLen * 0.62);
+          ctx.stroke();
+        }
+        if (rootProgress > 0.55) {
+          const lat2 = clamp01((rootProgress - 0.55) / 0.45);
+          ctx.lineWidth = 3.2;
+          ctx.beginPath();
+          ctx.moveTo(6, 18 * seedScale + rootLen * 0.64);
+          ctx.quadraticCurveTo(24 * lat2, 18 * seedScale + rootLen * 0.74, 34 * lat2, 18 * seedScale + rootLen * 0.88);
+          ctx.stroke();
+        }
+      }
+
+      // Teardrop / Almond-shaped Apricot-Orange Seed
+      ctx.scale(seedScale, seedScale);
+      applySoftShadow(18, 8, 'rgba(93, 61, 41, 0.25)');
+      const seedGrad = ctx.createLinearGradient(-22, -32, 24, 30);
+      seedGrad.addColorStop(0, PALETTE.peachOrange);
+      seedGrad.addColorStop(1, PALETTE.terracottaApricot);
+      ctx.fillStyle = seedGrad;
+
+      ctx.beginPath();
+      ctx.moveTo(0, -34);
+      ctx.bezierCurveTo(26, -12, 28, 22, 0, 30);
+      ctx.bezierCurveTo(-28, 22, -26, -12, 0, -34);
+      ctx.closePath();
+      ctx.fill();
+      resetShadow();
+
+      // Smooth specular highlight on left curve of seed
+      ctx.strokeStyle = 'rgba(255, 253, 248, 0.58)';
+      ctx.lineWidth = 3.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-8, -18);
+      ctx.bezierCurveTo(-16, -4, -14, 10, -6, 18);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    /**
+     * 4. Layered Geometric-Organic Soil Mound & Terracotta Earth Base
+     */
+    function drawSoilMound(cx, baseY, cutawayAlpha) {
+      ctx.save();
+      ctx.translate(cx, baseY);
+
+      // Back Terracotta Rim Mound
+      applySoftShadow(28, 12, 'rgba(93, 61, 41, 0.14)');
+      const backGrad = ctx.createLinearGradient(0, -78, 0, 80);
+      backGrad.addColorStop(0, PALETTE.terracottaMound);
+      backGrad.addColorStop(1, '#B56742');
+      ctx.fillStyle = backGrad;
+
+      ctx.beginPath();
+      ctx.moveTo(-240, 48);
+      ctx.bezierCurveTo(-215, -52, -110, -82, 0, -82);
+      ctx.bezierCurveTo(110, -82, 215, -52, 240, 48);
+      ctx.bezierCurveTo(246, 76, 224, 92, 192, 92);
+      ctx.lineTo(-192, 92);
+      ctx.bezierCurveTo(-224, 92, -246, 76, -240, 48);
+      ctx.closePath();
+      ctx.fill();
+      resetShadow();
+
+      // Foreground Rich Umber Soil Hill
+      const soilGrad = ctx.createLinearGradient(0, -62, 0, 92);
+      soilGrad.addColorStop(0, PALETTE.soilUmber);
+      soilGrad.addColorStop(1, PALETTE.soilDark);
+      ctx.fillStyle = soilGrad;
+
+      ctx.beginPath();
+      ctx.moveTo(-216, 54);
+      ctx.bezierCurveTo(-185, -36, -96, -64, 0, -64);
+      ctx.bezierCurveTo(96, -64, 185, -36, 216, 54);
+      ctx.bezierCurveTo(220, 78, 200, 92, 172, 92);
+      ctx.lineTo(-172, 92);
+      ctx.bezierCurveTo(-200, 92, -220, 78, -216, 54);
+      ctx.closePath();
+      ctx.fill();
+
+      // Gentle highlight ridge along upper contour of soil
+      ctx.strokeStyle = 'rgba(255, 253, 248, 0.18)';
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.bezierCurveTo(-140, -34, -74, -58, 0, -58);
+      ctx.bezierCurveTo(74, -58, 140, -34, 152, -26);
+      ctx.stroke();
+
+      // Optional soft underground cutaway pocket during Scene 1 so seed & roots read clearly
+      if (cutawayAlpha > 0.01) {
+        ctx.save();
+        ctx.globalAlpha = cutawayAlpha;
+        ctx.fillStyle = '#4A2F1E';
+        ctx.beginPath();
+        ctx.ellipse(0, 12, 64, 72, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(250, 212, 120, 0.22)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(0, 12, 64, 72, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.restore();
+    }
+
+    /**
+     * 5. Creamy White Botanical Blossom & Morphed Apricot/Gold Fruit
+     */
+    function drawBlossomOrFruit(x, y, scale, morphProgress, variant, swayAngle) {
+      if (scale <= 0.01) return;
+
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(scale, scale);
+
+      // Phase A: Creamy-White 5-Petal Botanical Blossom (fades/shrinks as fruit swells)
+      const blossomScale = clamp01(1 - morphProgress * 1.15);
+      if (blossomScale > 0.02) {
+        ctx.save();
+        ctx.rotate(swayAngle * 1.8);
+        ctx.scale(blossomScale, blossomScale);
+        applySoftShadow(12, 6, 'rgba(31, 94, 59, 0.14)');
+
+        for (let i = 0; i < 5; i++) {
+          ctx.save();
+          ctx.rotate((i * Math.PI * 2) / 5);
+          ctx.fillStyle = PALETTE.creamyIvory;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.bezierCurveTo(-12, -10, -11, -26, 0, -28);
+          ctx.bezierCurveTo(11, -26, 12, -10, 0, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+        resetShadow();
+
+        // Warm golden center pistil
+        ctx.fillStyle = PALETTE.sunMarigold;
+        ctx.beginPath();
+        ctx.arc(0, 0, 8, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = PALETTE.terracottaApricot;
+        ctx.beginPath();
+        ctx.arc(0, 0, 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // Phase B: Lush Rounded Fruit (Terracotta Apricot or Sunlit Marigold)
+      const fruitScale = easeOutBack(clamp01((morphProgress - 0.15) / 0.85));
+      if (fruitScale > 0.01) {
+        ctx.save();
+        ctx.rotate(swayAngle * 0.9);
+        ctx.scale(fruitScale, fruitScale);
+
+        // Short botanical stem
+        ctx.strokeStyle = PALETTE.soilUmber;
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(0, -28);
+        ctx.lineTo(0, -18);
+        ctx.stroke();
+
+        // Small accent leaf attached to fruit stem
+        drawBotanicalLeaf({
+          x: 0,
+          y: -24,
+          length: 22,
+          width: 11,
+          angle: variant === 'apricot' ? 0.85 : -0.85,
+          colorStart: PALETTE.leafEmerald,
+          colorEnd: PALETTE.sproutMint,
+          shadow: false
+        });
+
+        // Rounded Fruit Body
+        applySoftShadow(16, 8, 'rgba(31, 94, 59, 0.18)');
+        const r = 22;
+        const fGrad = ctx.createLinearGradient(-r * 0.6, -r * 0.7, r * 0.7, r * 0.8);
+        if (variant === 'apricot') {
+          fGrad.addColorStop(0, PALETTE.peachOrange);
+          fGrad.addColorStop(1, PALETTE.terracottaApricot);
+        } else {
+          fGrad.addColorStop(0, PALETTE.butterGold);
+          fGrad.addColorStop(1, PALETTE.sunMarigold);
+        }
+
+        ctx.fillStyle = fGrad;
+        ctx.beginPath();
+        ctx.ellipse(0, 2, r * 1.04, r * 0.96, 0, 0, Math.PI * 2);
+        ctx.fill();
+        resetShadow();
+
+        // Crisp crescent specular highlight
+        ctx.strokeStyle = 'rgba(255, 253, 248, 0.62)';
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(0, 2, r * 0.72, Math.PI * 1.12, Math.PI * 1.48);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      ctx.restore();
+    }
+
+    /**
+     * 6. Full Evolving Botanical Tree (Stem -> Sapling -> Lush Layered Canopy)
+     */
+    function drawEvolvingTree(opts) {
+      const {
+        cx, groundY,
+        stemGrow,       // 0..1 height of initial sprout stem
+        sproutLeaves,   // 0..1 unfurling of the 2 symmetrical sprout leaves
+        treeMaturity,   // 0..1 transition from slender sprout to full trunk & canopy
+        canopyBloom,    // 0..1 expansion of layered botanical foliage canopy
+        blossomAppear,  // 0..1 appearance of creamy white blossoms
+        fruitMorph,     // 0..1 morphing of blossoms into vibrant fruits
+        tSec
+      } = opts;
+
+      const sway = Math.sin(tSec * 1.25) * 0.025;
+      const swaySlow = Math.cos(tSec * 0.95 + 0.6) * 0.02;
+
+      ctx.save();
+      ctx.translate(cx, groundY);
+
+      // A. Trunk / Stem Growth
+      // Interpolates seamlessly from a graceful green sprout stem into a sculpted warm-umber trunk
+      const totalHeight = lerp(0, 210, stemGrow) + lerp(0, 175, treeMaturity);
+      const baseHalfW = lerp(5.5, 26, treeMaturity);
+      const topHalfW = lerp(3.5, 11, treeMaturity);
+
+      if (totalHeight > 2) {
+        ctx.save();
+        ctx.rotate(sway * lerp(1.0, 0.35, treeMaturity));
+
+        // Trunk gradient shifts smoothly from fresh sprout green to warm soil umber
+        const trunkGrad = ctx.createLinearGradient(-baseHalfW, 0, baseHalfW, -totalHeight);
+        if (treeMaturity < 0.45) {
+          trunkGrad.addColorStop(0, PALETTE.leafEmerald);
+          trunkGrad.addColorStop(1, PALETTE.sproutMint);
+        } else {
+          trunkGrad.addColorStop(0, PALETTE.soilDark);
+          trunkGrad.addColorStop(0.55, PALETTE.soilUmber);
+          trunkGrad.addColorStop(1, '#8D6144');
+        }
+
+        applySoftShadow(20, 10, 'rgba(31, 94, 59, 0.12)');
+        ctx.fillStyle = trunkGrad;
+
+        // Sculpted tapered organic trunk with subtle S-curve and flared root collar
+        const curveX = lerp(8, 12, treeMaturity);
+        ctx.beginPath();
+        ctx.moveTo(-baseHalfW * 1.35, 14);
+        ctx.quadraticCurveTo(-baseHalfW * 0.85, -totalHeight * 0.12, -baseHalfW * 0.72, -totalHeight * 0.35);
+        ctx.bezierCurveTo(
+          -baseHalfW * 0.6 + curveX, -totalHeight * 0.65,
+          -topHalfW + curveX * 0.5, -totalHeight * 0.88,
+          -topHalfW, -totalHeight
+        );
+        ctx.lineTo(topHalfW, -totalHeight);
+        ctx.bezierCurveTo(
+          topHalfW + curveX * 0.5, -totalHeight * 0.88,
+          baseHalfW * 0.6 + curveX, -totalHeight * 0.65,
+          baseHalfW * 0.72, -totalHeight * 0.35
+        );
+        ctx.quadraticCurveTo(baseHalfW * 0.85, -totalHeight * 0.12, baseHalfW * 1.35, 14);
+        ctx.closePath();
+        ctx.fill();
+        resetShadow();
+
+        // Secondary sculptural branches visible when tree matures
+        if (treeMaturity > 0.2) {
+          const bScale = smoothstep(0.2, 0.85, treeMaturity);
+          ctx.strokeStyle = PALETTE.soilUmber;
+          ctx.lineCap = 'round';
+          ctx.lineWidth = 11 * bScale;
+
+          // Left main limb
+          ctx.beginPath();
+          ctx.moveTo(-4, -totalHeight * 0.76);
+          ctx.quadraticCurveTo(-48 * bScale, -totalHeight * 0.86, -86 * bScale, -totalHeight * 0.98);
+          ctx.stroke();
+
+          // Right main limb
+          ctx.beginPath();
+          ctx.moveTo(4, -totalHeight * 0.80);
+          ctx.quadraticCurveTo(50 * bScale, -totalHeight * 0.90, 88 * bScale, -totalHeight * 1.02);
+          ctx.stroke();
+        }
+
+        // B. Symmetrical Sprout Leaves (Hero in Scene 2, gracefully absorbed into canopy in Scene 3)
+        const sproutFade = 1 - smoothstep(0.15, 0.65, canopyBloom);
+        if (sproutLeaves > 0.01 && sproutFade > 0.01) {
+          const lEase = easeOutBack(sproutLeaves) * sproutFade;
+          const leafAttachY = -totalHeight * 0.88;
+
+          // Left emerald-mint botanical leaf
+          drawBotanicalLeaf({
+            x: -3,
+            y: leafAttachY,
+            length: 132 * lEase,
+            width: 64 * lEase,
+            angle: -0.78 + sway * 1.6,
+            colorStart: PALETTE.leafEmerald,
+            colorEnd: PALETTE.sproutMint,
+            bend: -12 * lEase,
+            shadow: true
+          });
+
+          // Right forest-emerald botanical leaf
+          drawBotanicalLeaf({
+            x: 3,
+            y: leafAttachY - 6,
+            length: 126 * lEase,
+            width: 60 * lEase,
+            angle: 0.82 + sway * 1.6,
+            colorStart: PALETTE.forestDeep,
+            colorEnd: PALETTE.leafEmerald,
+            bend: 12 * lEase,
+            shadow: true
+          });
+
+          // Central terminal bud leaf
+          drawBotanicalLeaf({
+            x: 0,
+            y: -totalHeight + 4,
+            length: 76 * lEase,
+            width: 34 * lEase,
+            angle: sway * 1.2,
+            colorStart: PALETTE.leafEmerald,
+            colorEnd: PALETTE.sproutMint,
+            bend: 0,
+            shadow: false
+          });
+        }
+
+        // C. Lush Layered Geometric-Organic Botanical Canopy (Scenes 3 & 4)
+        if (canopyBloom > 0.01) {
+          const canopyCenterY = -totalHeight - 54;
+          ctx.save();
+          ctx.translate(0, canopyCenterY);
+          ctx.rotate(swaySlow);
+
+          // Layered foliage clusters (Back deep green -> Mid emerald -> Front sunlit mint)
+          const clusters = [
+            // Back depth layer (Deep Forest Green)
+            { x: -124, y: 24,  rx: 92,  ry: 84,  c1: PALETTE.forestDeep,  c2: '#17492D', delay: 0.05 },
+            { x: 124,  y: 22,  rx: 94,  ry: 86,  c1: PALETTE.forestDeep,  c2: '#17492D', delay: 0.08 },
+            { x: 0,    y: -76, rx: 108, ry: 96,  c1: PALETTE.forestDeep,  c2: PALETTE.leafEmerald, delay: 0.00 },
+
+            // Mid lush volume layer (Vibrant Leaf Emerald)
+            { x: -86,  y: -34, rx: 96,  ry: 88,  c1: PALETTE.leafEmerald, c2: PALETTE.forestDeep, delay: 0.14 },
+            { x: 88,   y: -32, rx: 98,  ry: 88,  c1: PALETTE.leafEmerald, c2: PALETTE.forestDeep, delay: 0.18 },
+            { x: 0,    y: 26,  rx: 112, ry: 88,  c1: PALETTE.leafEmerald, c2: PALETTE.forestDeep, delay: 0.12 },
+
+            // Foreground sunlit crown layer (Fresh Sprout Mint & Emerald)
+            { x: -48,  y: -58, rx: 82,  ry: 74,  c1: PALETTE.sproutMint,  c2: PALETTE.leafEmerald, delay: 0.24 },
+            { x: 52,   y: -52, rx: 78,  ry: 72,  c1: PALETTE.sproutMint,  c2: PALETTE.leafEmerald, delay: 0.28 },
+            { x: 0,    y: -12, rx: 92,  ry: 80,  c1: PALETTE.sproutMint,  c2: PALETTE.leafEmerald, delay: 0.20 }
+          ];
+
+          clusters.forEach((cl, idx) => {
+            const localT = clamp01((canopyBloom - cl.delay) / (1 - cl.delay));
+            const s = easeOutBack(localT);
+            if (s <= 0.01) return;
+
+            const breathe = 1 + Math.sin(tSec * 1.5 + idx * 0.9) * 0.016;
+            const rx = cl.rx * s * breathe;
+            const ry = cl.ry * s * breathe;
+
+            ctx.save();
+            ctx.translate(cl.x * s, cl.y * s);
+
+            if (idx >= 3) {
+              applySoftShadow(20, 10, 'rgba(23, 73, 45, 0.14)');
+            }
+
+            const cGrad = ctx.createLinearGradient(-rx * 0.5, -ry * 0.8, rx * 0.6, ry * 0.9);
+            cGrad.addColorStop(0, cl.c1);
+            cGrad.addColorStop(1, cl.c2);
+
+            ctx.fillStyle = cGrad;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+            ctx.fill();
+            resetShadow();
+
+            // Subtle sunlit crescent highlight on top-left of foreground foliage domes
+            if (idx >= 6) {
+              ctx.strokeStyle = 'rgba(255, 253, 248, 0.32)';
+              ctx.lineWidth = 3;
+              ctx.lineCap = 'round';
+              ctx.beginPath();
+              ctx.ellipse(0, 0, rx * 0.84, ry * 0.84, 0, Math.PI * 1.12, Math.PI * 1.48);
+              ctx.stroke();
+            }
+
+            ctx.restore();
+          });
+
+          // Crisp sculpted botanical accent leaves framing the canopy silhouette
+          if (canopyBloom > 0.35) {
+            const leafS = easeOutBack(clamp01((canopyBloom - 0.35) / 0.65));
+            drawBotanicalLeaf({
+              x: -178 * leafS, y: 12 * leafS,
+              length: 68 * leafS, width: 32 * leafS,
+              angle: -1.15 + sway,
+              colorStart: PALETTE.leafEmerald, colorEnd: PALETTE.sproutMint,
+              shadow: false
+            });
+            drawBotanicalLeaf({
+              x: 178 * leafS, y: 10 * leafS,
+              length: 68 * leafS, width: 32 * leafS,
+              angle: 1.15 - sway,
+              colorStart: PALETTE.leafEmerald, colorEnd: PALETTE.sproutMint,
+              shadow: false
+            });
+            drawBotanicalLeaf({
+              x: 0, y: -158 * leafS,
+              length: 64 * leafS, width: 30 * leafS,
+              angle: sway * 1.4,
+              colorStart: PALETTE.sproutMint, colorEnd: PALETTE.leafEmerald,
+              shadow: false
+            });
+          }
+
+          // D. Blossoms Morphing Into Vibrant Oranges & Golden Fruits (Scene 4)
+          if (blossomAppear > 0.01) {
+            const fruits = [
+              { x: -112, y: 18,  variant: 'apricot', delay: 0.00 },
+              { x: -46,  y: -74, variant: 'gold',    delay: 0.08 },
+              { x: 54,   y: -68, variant: 'apricot', delay: 0.14 },
+              { x: 118,  y: 14,  variant: 'gold',    delay: 0.20 },
+              { x: -26,  y: 24,  variant: 'gold',    delay: 0.26 },
+              { x: 46,   y: 34,  variant: 'apricot', delay: 0.32 }
+            ];
+
+            fruits.forEach((f, idx) => {
+              const fAppear = easeOutBack(clamp01((blossomAppear - f.delay) / (1 - f.delay)));
+              if (fAppear <= 0.01) return;
+
+              const fMorph = clamp01((fruitMorph - f.delay * 0.5) / (1 - f.delay * 0.5));
+              drawBlossomOrFruit(
+                f.x,
+                f.y,
+                fAppear,
+                fMorph,
+                f.variant,
+                Math.sin(tSec * 1.8 + idx) * 0.06
+              );
+            });
+          }
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      ctx.restore();
+    }
+
+    /**
+     * 7. Clean Typography & Stage Hierarchy (Zero overlapping bounds, generous whitespace)
+     */
+    function drawTypographyHeader(stageIndex, stageLocalT, loopT) {
+      const stages = [
+        {
+          tag: '01 · THE SEED',
+          title: 'Dormant Potential',
+          subtitle: 'Warm soil & sunlight awaken the seed'
+        },
+        {
+          tag: '02 · THE SPROUT',
+          title: 'Reaching for Light',
+          subtitle: 'First emerald leaves unfurl upward'
+        },
+        {
+          tag: '03 · PHOTOSYNTHESIS',
+          title: 'Solar Energy',
+          subtitle: 'Sunlight fuels a lush green canopy'
+        },
+        {
+          tag: '04 · BLOSSOM & FRUIT',
+          title: 'Abundant Harvest',
+          subtitle: 'Blossoms ripen into sweet golden fruit'
+        }
+      ];
+
+      const current = stages[stageIndex];
+
+      // Smooth fade-in and fade-out per 15-second stage
+      const enter = easeOutCubic(clamp01(stageLocalT / 0.10));
+      const exit = 1 - easeInOutCubic(clamp01((stageLocalT - 0.90) / 0.10));
+      const alpha = enter * exit;
+      const slideY = (1 - enter) * 18 - (1 - exit) * 12;
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.textAlign = 'center';
+
+      // Stage Pill Tag (Clean minimal typography without heavy boxed card)
+      ctx.font = '700 20px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillStyle = PALETTE.terracottaApricot;
+      ctx.letterSpacing = '2.5px';
+      ctx.fillText(current.tag, LOGICAL_W * 0.5, 138 + slideY);
+
+      // Bold Geometric Main Headline
+      ctx.font = '800 52px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillStyle = PALETTE.inkCharcoal;
+      ctx.letterSpacing = '-0.8px';
+      ctx.fillText(current.title, LOGICAL_W * 0.5, 202 + slideY);
+
+      // Concise 5-6 Word Explanatory Caption
+      ctx.font = '600 25px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillStyle = PALETTE.inkMuted;
+      ctx.letterSpacing = '0px';
+      ctx.fillText(current.subtitle, LOGICAL_W * 0.5, 248 + slideY);
+
+      ctx.restore();
+
+      // Minimal 4-Dot Stage Indicator at Bottom Margin (clean geometric dots)
+      ctx.save();
+      const dotY = LOGICAL_H - 64;
+      const dotSpacing = 28;
+      const startX = LOGICAL_W * 0.5 - ((stages.length - 1) * dotSpacing) * 0.5;
+
+      for (let i = 0; i < stages.length; i++) {
+        const isActive = i === stageIndex;
+        ctx.fillStyle = isActive ? PALETTE.forestDeep : 'rgba(26, 54, 38, 0.18)';
+        ctx.beginPath();
+        ctx.arc(startX + i * dotSpacing, dotY, isActive ? 6 : 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    /**
+     * 8. Ultra-Clean Top Progress Hairline & Monospace Timer (00:00 / 01:00)
+     */
+    function drawMinimalTimecode(loopProgress, elapsedSec) {
+      // Hairline progress bar at very top edge
+      ctx.fillStyle = 'rgba(26, 54, 38, 0.08)';
+      ctx.fillRect(0, 0, LOGICAL_W, 4);
+
+      ctx.fillStyle = PALETTE.leafEmerald;
+      ctx.fillRect(0, 0, LOGICAL_W * loopProgress, 4);
+
+      // Monospace timer at top-right
+      const secInt = Math.floor(elapsedSec) % 60;
+      const secStr = secInt < 10 ? `0${secInt}` : `${secInt}`;
+      ctx.save();
+      ctx.font = '500 17px "JetBrains Mono", monospace';
+      ctx.fillStyle = 'rgba(26, 54, 38, 0.48)';
+      ctx.textAlign = 'right';
+      ctx.fillText(`00:${secStr} / 01:00`, LOGICAL_W - 28, 36);
+      ctx.restore();
+    }
+
+    // ============================================================================
+    // MASTER DETERMINISTIC FRAME RENDERER (24 FPS, 60-SECOND CONTINUOUS LOOP)
+    // ============================================================================
+
+    function renderFrame(frameIndex) {
+      const f = ((frameIndex % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+      const elapsedSec = f / FPS;           // 0.00 -> 59.958s
+      const loopProgress = f / TOTAL_FRAMES; // 0.00 -> 1.00
+
+      // Determine current 15-second Act (0, 1, 2, 3) and normalized stage progress (0..1)
+      const stageDuration = 15.0;
+      const stageIndex = Math.min(3, Math.floor(elapsedSec / stageDuration));
+      const stageT = (elapsedSec - stageIndex * stageDuration) / stageDuration;
+
+      // --------------------------------------------------------------------------
+      // 1. Softly Blended Pastel Cream & Sage Mist Background (#FBF7EF -> #EDF2E6)
+      // --------------------------------------------------------------------------
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, LOGICAL_H);
+      bgGrad.addColorStop(0, PALETTE.bgTop);
+      bgGrad.addColorStop(1, PALETTE.bgBottom);
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+      // --------------------------------------------------------------------------
+      // 2. Layered Parallax Offsets Across Scenes
+      // --------------------------------------------------------------------------
+      // Gentle vertical camera framing adjustment as the tree grows tall
+      const treeHeightShift = smoothstep(16, 36, elapsedSec) * 44;
+      const groundY = 1040 + treeHeightShift;
+
+      // Subtle Creamy Ivory Arch Backdrop framing the central botanical subject
+      ctx.save();
+      const archW = 540;
+      const archH = 740;
+      const archTop = groundY - archH + 30;
+      const archGrad = ctx.createLinearGradient(0, archTop, 0, groundY);
+      archGrad.addColorStop(0, PALETTE.backdropArch);
+      archGrad.addColorStop(1, 'rgba(255, 253, 248, 0.25)');
+      ctx.fillStyle = archGrad;
+      ctx.beginPath();
+      ctx.arc(LOGICAL_W * 0.5, archTop + archW * 0.5, archW * 0.5, Math.PI, 0);
+      ctx.lineTo(LOGICAL_W * 0.5 + archW * 0.5, groundY + 40);
+      ctx.lineTo(LOGICAL_W * 0.5 - archW * 0.5, groundY + 40);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // --------------------------------------------------------------------------
+      // 3. Background Sun & Smooth Concentric Light Halos (Parallax Layer 1)
+      // --------------------------------------------------------------------------
+      // Sun rises gently in Scene 1, beams warmly in Scene 3, and stays balanced in Scene 4
+      const sunEntrance = easeOutCubic(smoothstep(0.5, 4.5, elapsedSec));
+      const loopResetFade = 1 - smoothstep(57.5, 60.0, elapsedSec);
+
+      const sunX = lerp(520, 535, loopProgress);
+      const sunY = lerp(470, 395, smoothstep(0, 35, elapsedSec)) + (1 - sunEntrance) * 70;
+      const sunRadius = lerp(46, 56, smoothstep(28, 36, elapsedSec)) * sunEntrance;
+
+      // Halo intensity peaks during Scene 3 (Photosynthesis: 30s - 45s)
+      const haloIntensity =
+        smoothstep(28.0, 33.5, elapsedSec) *
+        (1 - smoothstep(44.5, 49.0, elapsedSec)) *
+        loopResetFade;
+
+      if (sunRadius > 1) {
+        ctx.save();
+        ctx.globalAlpha = sunEntrance * loopResetFade;
+        drawSunAndHalos(sunX, sunY, sunRadius, haloIntensity, elapsedSec);
+        ctx.restore();
+      }
+
+      // --------------------------------------------------------------------------
+      // 4. Hero Botanical Subject State Choreography (0s -> 60s Seamless Loop)
+      // --------------------------------------------------------------------------
+      // Seamless end-of-loop reset transition (57.2s -> 60.0s) so Frame 1439 flows into Frame 0
+      const endReset = smoothstep(57.2, 60.0, elapsedSec);
+
+      // Scene 1 (0–15s): Seed & Taproot
+      const seedEntrance = easeOutBack(smoothstep(0.4, 2.6, elapsedSec));
+      const seedBreath = 1 + Math.sin(elapsedSec * 2.2) * 0.03;
+      const seedScale = seedEntrance * seedBreath * (1 - smoothstep(14.0, 17.5, elapsedSec));
+      const rootProgress = smoothstep(4.2, 13.5, elapsedSec);
+      const cutawayAlpha =
+        smoothstep(0.2, 1.8, elapsedSec) *
+        (1 - smoothstep(15.0, 18.5, elapsedSec));
+      const seedAlpha = 1 - smoothstep(15.2, 18.0, elapsedSec);
+
+      // Scene 2 (15–30s): Sprout Stem & Symmetrical Leaves
+      const stemGrow =
+        easeOutCubic(smoothstep(14.8, 21.0, elapsedSec)) *
+        (1 - endReset);
+      const sproutLeaves =
+        smoothstep(18.5, 25.5, elapsedSec) *
+        (1 - endReset);
+
+      // Scene 3 (30–45s): Tree Maturity & Lush Botanical Canopy
+      const treeMaturity =
+        easeInOutCubic(smoothstep(28.5, 36.0, elapsedSec)) *
+        (1 - endReset);
+      const canopyBloom =
+        smoothstep(30.5, 38.5, elapsedSec) *
+        (1 - endReset);
+
+      // Scene 4 (45–60s): Blossoms Morphing Into Vibrant Fruits
+      const blossomAppear =
+        smoothstep(44.2, 48.5, elapsedSec) *
+        (1 - endReset);
+      const fruitMorph =
+        easeInOutCubic(smoothstep(49.2, 55.2, elapsedSec));
+
+      // Draw Evolving Tree (behind soil lip so trunk emerges naturally from earth)
+      drawEvolvingTree({
+        cx: LOGICAL_W * 0.5,
+        groundY: groundY - 24,
+        stemGrow,
+        sproutLeaves,
+        treeMaturity,
+        canopyBloom,
+        blossomAppear,
+        fruitMorph,
+        tSec: elapsedSec
+      });
+
+      // Draw Foreground Layered Soil Mound (Parallax Layer 3)
+      drawSoilMound(LOGICAL_W * 0.5, groundY, cutawayAlpha);
+
+      // Draw Seed & Taproot inside cutaway pocket during Scene 1
+      drawSeedAndTaproot(
+        LOGICAL_W * 0.5,
+        groundY - 4,
+        seedScale,
+        rootProgress,
+        seedAlpha
+      );
+
+      // --------------------------------------------------------------------------
+      // 5. Crisp Typography & Minimal Top Progress Hairline
+      // --------------------------------------------------------------------------
+      drawTypographyHeader(stageIndex, stageT, loopProgress);
+      drawMinimalTimecode(loopProgress, elapsedSec);
+    }
+
+    // ============================================================================
+    // DETERMINISTIC 24 FPS CLOCK LOOP
+    // ============================================================================
+
+    let startTime = null;
+    let lastRenderedFrame = -1;
+
+    function animate(now) {
+      if (startTime === null) startTime = now;
+      const elapsedMs = now - startTime;
+      const currentFrame = Math.floor((elapsedMs / 1000) * FPS) % TOTAL_FRAMES;
+
+      if (currentFrame !== lastRenderedFrame) {
+        renderFrame(currentFrame);
+        lastRenderedFrame = currentFrame;
+      }
+
+      requestAnimationFrame(animate);
+    }
+
+    window.onload = function () {
+      renderFrame(0);
+      requestAnimationFrame(animate);
+    };
+  </script>
+</body>
+</html>

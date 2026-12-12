@@ -1,0 +1,1025 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>HOW PHOTOSYNTHESIS WORKS — 60s Visual Preview</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000000;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    canvas {
+      display: block;
+      background: #000000;
+      max-width: 100vw;
+      max-height: 100vh;
+      object-fit: contain;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const canvas = document.getElementById("stage");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      // Exact 9:16 vertical 720p logical resolution
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      canvas.width = WIDTH;
+      canvas.height = HEIGHT;
+
+      // Locked deterministic 24 FPS & exact 60.00-second duration (1440 frames)
+      const FPS = 24;
+      const FRAME_INTERVAL = 1000 / FPS;
+      const TOTAL_SECONDS = 60.0;
+      const TOTAL_FRAMES = FPS * TOTAL_SECONDS;
+
+      // -----------------------------------------------------------------------
+      // DETERMINISTIC MATH, EASING & SPRING UTILITIES
+      // -----------------------------------------------------------------------
+      const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const smoothstep = (e0, e1, x) => {
+        const t = clamp01((x - e0) / (e1 - e0));
+        return t * t * (3 - 2 * t);
+      };
+      const easeInOutCubic = (t) => {
+        const x = clamp01(t);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      };
+      const easeOutCubic = (t) => {
+        const x = clamp01(t);
+        return 1 - Math.pow(1 - x, 3);
+      };
+      const easeOutBack = (t) => {
+        const x = clamp01(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+      };
+      const easeOutElastic = (t) => {
+        const x = clamp01(t);
+        if (x === 0 || x === 1) return x;
+        const c4 = (2 * Math.PI) / 3;
+        return Math.pow(2, -10 * x) * Math.sin((x * 10 - 0.75) * c4) + 1;
+      };
+
+      // -----------------------------------------------------------------------
+      // VIRTUAL CAMERA RIG (CONTINUOUS ZOOM, PAN & TRACKING ACROSS 5 ACTS)
+      // -----------------------------------------------------------------------
+      // World coordinate anchor: Soil surface line is at world Y = 860, Plant X = 360.
+      function getCameraState(t) {
+        // Act 1 (0-12s): Start wide (zoom 0.92, focus Y=780) -> gently push in onto sprouting seed (zoom 1.18, focus Y=810)
+        // Act 2 (12-24s): Smooth pan up & zoom into upper leaf blade & chloroplast (zoom 1.48, focus X=315, Y=535)
+        // Act 3 (24-36s): Smooth vertical tracking down stem into roots & xylem (zoom 1.32, focus X=360, Y=890)
+        // Act 4 (36-48s): Pan up & right into leaf underside stoma & reaction chamber (zoom 1.52, focus X=415, Y=570)
+        // Act 5 (48-60s): Smooth pull-back to full thriving blooming plant (zoom 0.96, focus X=360, Y=640)
+
+        const w1 = smoothstep(0, 10, t);
+        const w2 = smoothstep(11.5, 16.5, t);
+        const w3 = smoothstep(23.5, 28.5, t);
+        const w4 = smoothstep(35.5, 40.5, t);
+        const w5 = smoothstep(47.5, 54.5, t);
+
+        let focusX = 360;
+        let focusY = lerp(770, 815, w1);
+        let zoom = lerp(0.92, 1.18, w1);
+
+        // Transition to Act 2 (Leaf & Chloroplast)
+        focusX = lerp(focusX, 308, w2);
+        focusY = lerp(focusY, 535, w2);
+        zoom = lerp(zoom, 1.46, w2);
+
+        // Transition to Act 3 (Roots & Xylem)
+        focusX = lerp(focusX, 360, w3);
+        focusY = lerp(focusY, 885, w3);
+        zoom = lerp(zoom, 1.30, w3);
+
+        // Transition to Act 4 (Stoma & Molecular Synthesis)
+        focusX = lerp(focusX, 422, w4);
+        focusY = lerp(focusY, 575, w4);
+        zoom = lerp(zoom, 1.50, w4);
+
+        // Transition to Act 5 (Full Plant Flourish)
+        focusX = lerp(focusX, 360, w5);
+        focusY = lerp(focusY, 635, w5);
+        zoom = lerp(zoom, 0.96, w5);
+
+        // Subtle organic camera drift (dampens to zero at 60s)
+        const settle = 1.0 - smoothstep(56.5, 60.0, t);
+        focusX += Math.sin(t * 0.35) * 6 * settle;
+        focusY += Math.cos(t * 0.28) * 5 * settle;
+
+        return { focusX, focusY, zoom, w2, w3, w4, w5 };
+      }
+
+      // -----------------------------------------------------------------------
+      // LAYER 1: PURE AMOLED BLACK & VOLUMETRIC SOLAR RADIANCE
+      // -----------------------------------------------------------------------
+      function renderSunAndVolumetricRays(t, cam) {
+        // Solar orb positioned upper-left in world space
+        const sunX = 115 + (cam.focusX - 360) * 0.15;
+        const sunY = 175 + (cam.focusY - 640) * 0.15;
+
+        // Solar intensity rises cleanly in Act 1, peaks during Act 2 & Act 5
+        const sunPower =
+          0.35 +
+          smoothstep(3, 12, t) * 0.45 +
+          smoothstep(12, 18, t) * (1 - smoothstep(23, 27, t)) * 0.25 +
+          smoothstep(48, 55, t) * 0.2;
+
+        // Soft radial solar corona on pure #000000
+        const coronaR = 340 * (0.95 + Math.sin(t * 0.9) * 0.03);
+        const corona = ctx.createRadialGradient(sunX, sunY, 12, sunX, sunY, coronaR);
+        corona.addColorStop(0.0, `rgba(255, 244, 200, ${(0.85 * sunPower).toFixed(3)})`);
+        corona.addColorStop(0.22, `rgba(251, 191, 36, ${(0.34 * sunPower).toFixed(3)})`);
+        corona.addColorStop(0.58, `rgba(245, 158, 11, ${(0.09 * sunPower).toFixed(3)})`);
+        corona.addColorStop(1.0, "rgba(0, 0, 0, 0.0)");
+
+        ctx.fillStyle = corona;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, coronaR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp luminous sun core
+        ctx.fillStyle = `rgba(255, 251, 235, ${clamp01(sunPower * 1.15).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, 34, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Diagonal volumetric light beams illuminating the leaf canopy
+        const rayAlpha =
+          smoothstep(5, 13, t) * 0.13 +
+          smoothstep(12, 16, t) * (1 - smoothstep(24, 28, t)) * 0.12 +
+          smoothstep(47, 53, t) * 0.08;
+
+        if (rayAlpha > 0.005) {
+          ctx.save();
+          const beams = [
+            { angle: 0.68, spread: 0.085, len: 760 },
+            { angle: 0.84, spread: 0.11, len: 820 },
+            { angle: 1.01, spread: 0.075, len: 700 }
+          ];
+          for (let i = 0; i < beams.length; i++) {
+            const b = beams[i];
+            const sway = Math.sin(t * 0.45 + i * 1.3) * 0.018;
+            const a1 = b.angle - b.spread * 0.5 + sway;
+            const a2 = b.angle + b.spread * 0.5 + sway;
+
+            const rayGrad = ctx.createLinearGradient(
+              sunX,
+              sunY,
+              sunX + Math.cos(b.angle) * b.len,
+              sunY + Math.sin(b.angle) * b.len
+            );
+            rayGrad.addColorStop(0.0, `rgba(253, 224, 71, ${(rayAlpha * 1.3).toFixed(3)})`);
+            rayGrad.addColorStop(0.55, `rgba(250, 204, 21, ${(rayAlpha * 0.55).toFixed(3)})`);
+            rayGrad.addColorStop(1.0, "rgba(0, 0, 0, 0.0)");
+
+            ctx.fillStyle = rayGrad;
+            ctx.beginPath();
+            ctx.moveTo(sunX, sunY);
+            ctx.lineTo(sunX + Math.cos(a1) * b.len, sunY + Math.sin(a1) * b.len);
+            ctx.lineTo(sunX + Math.cos(a2) * b.len, sunY + Math.sin(a2) * b.len);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        return { sunX, sunY };
+      }
+
+      // -----------------------------------------------------------------------
+      // LAYER 2: CLEAN SUBTERRANEAN SOIL HORIZON & ROOT NETWORK
+      // -----------------------------------------------------------------------
+      function renderSoilAndRoots(t, cam) {
+        const soilY = 860;
+        const rootGrowth = easeOutCubic(clamp01((t - 2.2) / 11.0));
+        const waterPulse = smoothstep(24, 28, t) * (1 - smoothstep(35, 39, t));
+        const phloemGlow = smoothstep(48, 54, t);
+
+        ctx.save();
+
+        // Subtle subterranean soil bed (clean minimalist dark earth silhouette on pure black)
+        const soilGrad = ctx.createLinearGradient(0, soilY, 0, soilY + 380);
+        soilGrad.addColorStop(0.0, "#14110E");
+        soilGrad.addColorStop(0.35, "#0C0A08");
+        soilGrad.addColorStop(1.0, "#000000");
+        ctx.fillStyle = soilGrad;
+        ctx.beginPath();
+        ctx.moveTo(-180, soilY);
+        ctx.quadraticCurveTo(360, soilY - 12, 900, soilY);
+        ctx.lineTo(900, soilY + 420);
+        ctx.lineTo(-180, soilY + 420);
+        ctx.closePath();
+        ctx.fill();
+
+        // Crisp illuminated soil horizon edge
+        const horizonGrad = ctx.createLinearGradient(80, soilY, 640, soilY);
+        horizonGrad.addColorStop(0.0, "rgba(120, 95, 72, 0.0)");
+        horizonGrad.addColorStop(0.35, "rgba(180, 145, 108, 0.55)");
+        horizonGrad.addColorStop(0.5, "rgba(214, 180, 138, 0.85)");
+        horizonGrad.addColorStop(0.65, "rgba(180, 145, 108, 0.55)");
+        horizonGrad.addColorStop(1.0, "rgba(120, 95, 72, 0.0)");
+        ctx.strokeStyle = horizonGrad;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(-120, soilY);
+        ctx.quadraticCurveTo(360, soilY - 12, 840, soilY);
+        ctx.stroke();
+
+        // Articulated Root Tendrils growing downward with organic Bezier curves
+        if (rootGrowth > 0.005) {
+          const roots = [
+            { cx1: 356, cy1: 930, cx2: 342, cy2: 1010, ex: 355, ey: 1110, w: 6.5, delay: 0.0 },
+            { cx1: 345, cy1: 910, cx2: 295, cy2: 965, ex: 245, ey: 1045, w: 4.5, delay: 0.12 },
+            { cx1: 375, cy1: 915, cx2: 425, cy2: 970, ex: 472, ey: 1040, w: 4.5, delay: 0.16 },
+            { cx1: 325, cy1: 945, cx2: 280, cy2: 1015, ex: 270, ey: 1095, w: 3.2, delay: 0.26 },
+            { cx1: 392, cy1: 950, cx2: 438, cy2: 1020, ex: 445, ey: 1090, w: 3.2, delay: 0.30 },
+            { cx1: 352, cy1: 985, cx2: 320, cy2: 1045, ex: 312, ey: 1125, w: 2.6, delay: 0.38 }
+          ];
+
+          for (let i = 0; i < roots.length; i++) {
+            const r = roots[i];
+            const p = clamp01((rootGrowth - r.delay) / (1.0 - r.delay));
+            if (p <= 0) continue;
+
+            // Interpolate Bezier endpoint smoothly
+            const curEx = lerp(360, r.ex, p);
+            const curEy = lerp(soilY + 6, r.ey, p);
+            const curCx1 = lerp(360, r.cx1, p);
+            const curCy1 = lerp(soilY + 6, r.cy1, p);
+            const curCx2 = lerp(360, r.cx2, p);
+            const curCy2 = lerp(soilY + 6, r.cy2, p);
+
+            ctx.lineCap = "round";
+            ctx.strokeStyle = waterPulse > 0.05
+              ? `rgba(56, 189, 248, ${(0.35 + waterPulse * 0.45).toFixed(3)})`
+              : phloemGlow > 0.05
+              ? `rgba(250, 204, 21, ${(0.3 + phloemGlow * 0.4).toFixed(3)})`
+              : "#8C6D53";
+            ctx.lineWidth = r.w * (0.4 + 0.6 * p);
+
+            ctx.beginPath();
+            ctx.moveTo(360, soilY + 4);
+            ctx.bezierCurveTo(curCx1, curCy1, curCx2, curCy2, curEx, curEy);
+            ctx.stroke();
+
+            // Inner glowing vascular core during Act 3 (Water Uptake) & Act 5 (Sugar Nourishment)
+            if (waterPulse > 0.05 || phloemGlow > 0.05) {
+              ctx.strokeStyle = waterPulse > phloemGlow ? "#7DD3FC" : "#FDE047";
+              ctx.lineWidth = r.w * 0.38;
+              ctx.stroke();
+            }
+          }
+        }
+
+        // Sprouting Seed Shell at base (cracks open in Act 1)
+        const seedCrack = easeOutBack(clamp01((t - 1.2) / 3.5));
+        const seedFade = 1.0 - smoothstep(14, 22, t);
+        if (seedFade > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = seedFade;
+          ctx.translate(360, soilY + 8);
+
+          // Left seed cotyledon half
+          ctx.save();
+          ctx.rotate(-seedCrack * 0.42);
+          ctx.fillStyle = "#92400E";
+          ctx.beginPath();
+          ctx.ellipse(-6 - seedCrack * 5, 0, 11, 16, -0.25, Math.PI * 0.5, Math.PI * 1.5);
+          ctx.fill();
+          ctx.restore();
+
+          // Right seed cotyledon half
+          ctx.save();
+          ctx.rotate(seedCrack * 0.42);
+          ctx.fillStyle = "#B45309";
+          ctx.beginPath();
+          ctx.ellipse(6 + seedCrack * 5, 0, 11, 16, 0.25, -Math.PI * 0.5, Math.PI * 0.5);
+          ctx.fill();
+          ctx.restore();
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // LAYER 3: ARTICULATED PLANT STEM, LEAVES, CHLOROPLAST & STOMA
+      // -----------------------------------------------------------------------
+      function drawGlossyLeaf(x, y, angle, scale, sway, highlightFactor) {
+        if (scale <= 0.005) return;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle + sway);
+        ctx.scale(scale, scale);
+
+        // Leaf blade outer silhouette (pointed botanical teardrop)
+        const leafGrad = ctx.createLinearGradient(0, 0, 155, -24);
+        leafGrad.addColorStop(0.0, "#15803D");
+        leafGrad.addColorStop(0.55, "#22C55E");
+        leafGrad.addColorStop(1.0, "#4ADE80");
+
+        ctx.fillStyle = leafGrad;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.bezierCurveTo(38, -46, 108, -44, 158, 0);
+        ctx.bezierCurveTo(108, 44, 38, 46, 0, 0);
+        ctx.closePath();
+        ctx.fill();
+
+        // Upper-half specular sheen
+        ctx.fillStyle = `rgba(187, 247, 208, ${(0.18 + highlightFactor * 0.22).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(4, -1);
+        ctx.bezierCurveTo(42, -40, 104, -38, 150, -1);
+        ctx.bezierCurveTo(100, -12, 42, -10, 4, -1);
+        ctx.closePath();
+        ctx.fill();
+
+        // Central midrib & lateral veins
+        ctx.strokeStyle = `rgba(220, 252, 231, ${(0.45 + highlightFactor * 0.45).toFixed(3)})`;
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(2, 0);
+        ctx.quadraticCurveTo(78, -3, 146, 0);
+        ctx.stroke();
+
+        ctx.lineWidth = 1.4;
+        const veins = [
+          { sx: 36, sy: -1, ex: 66, ey: -20 },
+          { sx: 68, sy: -2, ex: 102, ey: -21 },
+          { sx: 100, sy: -1, ex: 128, ey: -14 },
+          { sx: 42, sy: 1, ex: 72, ey: 19 },
+          { sx: 76, sy: 1, ex: 108, ey: 18 }
+        ];
+        for (let i = 0; i < veins.length; i++) {
+          const v = veins[i];
+          ctx.beginPath();
+          ctx.moveTo(v.sx, v.sy);
+          ctx.lineTo(v.ex, v.ey);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      function renderPlantAndCellularDetail(t, cam) {
+        const soilY = 860;
+        // Stem grows rapidly in Act 1 (3s - 12s), then grows taller into bloom in Act 5 (47s - 56s)
+        const act1Grow = easeOutCubic(clamp01((t - 2.8) / 8.5));
+        const act5Grow = easeOutCubic(clamp01((t - 47.5) / 7.5));
+        const stemHeight = act1Grow * 355 + act5Grow * 115;
+        const stemTopY = soilY - stemHeight;
+
+        // Gentle organic breeze sway
+        const breeze = Math.sin(t * 1.15) * 0.032;
+        const topX = 360 + Math.sin(t * 0.9) * 8 * act1Grow;
+
+        ctx.save();
+
+        // Main Botanical Stem with vascular gradient
+        if (stemHeight > 2) {
+          const stemGrad = ctx.createLinearGradient(360, soilY, topX, stemTopY);
+          stemGrad.addColorStop(0.0, "#166534");
+          stemGrad.addColorStop(0.6, "#16A34A");
+          stemGrad.addColorStop(1.0, "#22C55E");
+
+          ctx.strokeStyle = stemGrad;
+          ctx.lineWidth = 11;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(360, soilY + 2);
+          ctx.quadraticCurveTo(356, soilY - stemHeight * 0.5, topX, stemTopY);
+          ctx.stroke();
+
+          // Internal Xylem (Cyan Water Channel) & Phloem (Gold Sugar Channel) highlights
+          const xylemAlpha = smoothstep(24, 27, t) * (1 - smoothstep(35.5, 38.5, t));
+          const phloemAlpha = smoothstep(48, 52, t);
+
+          if (xylemAlpha > 0.02) {
+            ctx.strokeStyle = `rgba(56, 189, 248, ${(xylemAlpha * 0.85).toFixed(3)})`;
+            ctx.lineWidth = 3.5;
+            ctx.beginPath();
+            ctx.moveTo(358, soilY);
+            ctx.quadraticCurveTo(354, soilY - stemHeight * 0.5, topX - 2, stemTopY + 35);
+            ctx.stroke();
+          }
+
+          if (phloemAlpha > 0.02) {
+            ctx.strokeStyle = `rgba(250, 204, 21, ${(phloemAlpha * 0.85).toFixed(3)})`;
+            ctx.lineWidth = 3.5;
+            ctx.beginPath();
+            ctx.moveTo(362, soilY);
+            ctx.quadraticCurveTo(358, soilY - stemHeight * 0.5, topX + 2, stemTopY + 35);
+            ctx.stroke();
+          }
+        }
+
+        // Primary Left Hero Leaf (Unfurls in Act 1, holds cutaway chloroplast in Act 2)
+        const leftLeafScale = easeOutBack(clamp01((t - 6.2) / 4.2)) * 1.15;
+        const leftAttachY = soilY - Math.min(315, stemHeight * 0.86);
+        const leftAttachX = lerp(360, topX, 0.86);
+        const lightPulse = smoothstep(13, 18, t) * (1 - smoothstep(23, 26, t));
+
+        drawGlossyLeaf(
+          leftAttachX,
+          leftAttachY,
+          Math.PI + 0.34,
+          leftLeafScale,
+          breeze,
+          lightPulse
+        );
+
+        // Primary Right Hero Leaf (Unfurls in Act 1, holds Stoma & Molecular Synthesis in Act 4)
+        const rightLeafScale = easeOutBack(clamp01((t - 7.0) / 4.2)) * 1.15;
+        const rightAttachY = soilY - Math.min(285, stemHeight * 0.78);
+        const rightAttachX = lerp(360, topX, 0.78);
+        const synthPulse = smoothstep(37, 42, t) * (1 - smoothstep(47, 50, t));
+
+        drawGlossyLeaf(
+          rightAttachX,
+          rightAttachY,
+          -0.30,
+          rightLeafScale,
+          -breeze * 0.9,
+          synthPulse
+        );
+
+        // Upper Secondary Leaves & Blooming Golden-Emerald Flower in Act 5 (48s - 60s)
+        const upperLeafScale = easeOutBack(clamp01((t - 48.0) / 4.5)) * 0.82;
+        if (upperLeafScale > 0.01) {
+          drawGlossyLeaf(topX, stemTopY + 58, Math.PI + 0.42, upperLeafScale, breeze * 1.2, 0.3);
+          drawGlossyLeaf(topX, stemTopY + 46, -0.40, upperLeafScale, -breeze * 1.2, 0.3);
+        }
+
+        const bloomScale = easeOutElastic(clamp01((t - 50.0) / 5.5));
+        if (bloomScale > 0.01) {
+          ctx.save();
+          ctx.translate(topX, stemTopY);
+          ctx.scale(bloomScale, bloomScale);
+          ctx.rotate(Math.sin(t * 0.8) * 0.04);
+
+          // 8 radiant golden-ivory flower petals
+          const petalCount = 8;
+          for (let i = 0; i < petalCount; i++) {
+            ctx.save();
+            ctx.rotate((i * Math.PI * 2) / petalCount);
+            const pGrad = ctx.createLinearGradient(0, 0, 0, -44);
+            pGrad.addColorStop(0.0, "#F59E0B");
+            pGrad.addColorStop(0.55, "#FDE047");
+            pGrad.addColorStop(1.0, "#FEF9C3");
+            ctx.fillStyle = pGrad;
+            ctx.beginPath();
+            ctx.ellipse(0, -24, 11, 22, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          // Glowing solar flower center
+          ctx.fillStyle = "#FFFBEB";
+          ctx.beginPath();
+          ctx.arc(0, 0, 14, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#F59E0B";
+          ctx.lineWidth = 3;
+          ctx.stroke();
+
+          ctx.restore();
+        }
+
+        // ---------------------------------------------------------------------
+        // ACT 2 CELLULAR CUTAWAY: CHLOROPLAST LENS ON LEFT LEAF (12s - 25s)
+        // ---------------------------------------------------------------------
+        const chloroAlpha = smoothstep(12.2, 14.8, t) * (1 - smoothstep(23.5, 25.8, t));
+        if (chloroAlpha > 0.01) {
+          const cx = leftAttachX - 78;
+          const cy = leftAttachY - 18;
+          const lensR = 66 * easeOutBack(clamp01((t - 12.2) / 2.2));
+
+          ctx.save();
+          ctx.globalAlpha = chloroAlpha;
+          ctx.translate(cx, cy);
+
+          // Dark emerald cutaway lens backdrop
+          ctx.fillStyle = "#041C11";
+          ctx.beginPath();
+          ctx.arc(0, 0, lensR, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Double chloroplast membrane ring
+          ctx.strokeStyle = "#4ADE80";
+          ctx.lineWidth = 3;
+          ctx.stroke();
+          ctx.strokeStyle = "rgba(134, 239, 172, 0.45)";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(0, 0, lensR - 6, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Rotating Thylakoid Grana Stacks inside Chloroplast
+          ctx.rotate(t * 0.22);
+          const stacks = [
+            { x: -24, y: -14 },
+            { x: 22, y: -16 },
+            { x: 0, y: 22 }
+          ];
+          for (let s = 0; s < stacks.length; s++) {
+            const st = stacks[s];
+            for (let d = -2; d <= 2; d++) {
+              const glow = 0.5 + 0.5 * Math.sin(t * 4.5 + s + d);
+              ctx.fillStyle = glow > 0.65 ? "#86EFAC" : "#16A34A";
+              ctx.beginPath();
+              ctx.ellipse(st.x, st.y + d * 5.5, 14, 3.6, 0, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+
+          ctx.restore();
+        }
+
+        // ---------------------------------------------------------------------
+        // ACT 4 CELLULAR CUTAWAY: STOMA IRIS & SYNTHESIS CHAMBER (35.5s - 48.5s)
+        // ---------------------------------------------------------------------
+        const stomaAlpha = smoothstep(35.5, 38.0, t) * (1 - smoothstep(46.8, 49.0, t));
+        if (stomaAlpha > 0.01) {
+          const sx = rightAttachX + 78;
+          const sy = rightAttachY - 12;
+          const lensR = 68 * easeOutBack(clamp01((t - 35.5) / 2.2));
+
+          ctx.save();
+          ctx.globalAlpha = stomaAlpha;
+          ctx.translate(sx, sy);
+
+          // Cellular chamber circle
+          ctx.fillStyle = "#051916";
+          ctx.beginPath();
+          ctx.arc(0, 0, lensR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#34D399";
+          ctx.lineWidth = 3;
+          ctx.stroke();
+
+          // Animated Stoma Guard Cells opening smoothly like an iris pore
+          const poreOpen = smoothstep(36.8, 40.2, t) * (1 - smoothstep(45.5, 48.0, t));
+          const gap = 3 + poreOpen * 16;
+
+          // Left kidney guard cell
+          ctx.fillStyle = "#10B981";
+          ctx.beginPath();
+          ctx.ellipse(-12 - gap * 0.45, 16, 11, 24, 0.25, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Right kidney guard cell
+          ctx.beginPath();
+          ctx.ellipse(12 + gap * 0.45, 16, 11, 24, -0.25, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Open stoma aperture core
+          ctx.fillStyle = "#020617";
+          ctx.beginPath();
+          ctx.ellipse(0, 16, gap * 0.65, 15, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Synthesized Hexagonal Glucose Molecule Ring (C6H12O6) glowing at top of chamber
+          const glucoseAppear = easeOutBack(clamp01((t - 40.5) / 2.8));
+          if (glucoseAppear > 0.01) {
+            ctx.save();
+            ctx.translate(0, -22);
+            ctx.scale(glucoseAppear, glucoseAppear);
+            ctx.rotate(t * 0.35);
+
+            const hexR = 22;
+            ctx.strokeStyle = "#FDE047";
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            for (let k = 0; k < 6; k++) {
+              const a = (k * Math.PI) / 3;
+              const px = Math.cos(a) * hexR;
+              const py = Math.sin(a) * hexR;
+              if (k === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.closePath();
+            ctx.stroke();
+
+            // 6 Carbon/Oxygen vertex nodes
+            for (let k = 0; k < 6; k++) {
+              const a = (k * Math.PI) / 3;
+              ctx.fillStyle = k === 0 ? "#38BDF8" : "#FACC15";
+              ctx.beginPath();
+              ctx.arc(Math.cos(a) * hexR, Math.sin(a) * hexR, 4.2, 0, Math.PI * 2);
+              ctx.fill();
+            }
+
+            ctx.restore();
+          }
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+        return { leftAttachX, leftAttachY, rightAttachX, rightAttachY, topX, stemTopY };
+      }
+
+      // -----------------------------------------------------------------------
+      // LAYER 4: PHOTONS, H2O DROPLETS, CO2 MOLECULES, GLUCOSE & O2 SPHERES
+      // -----------------------------------------------------------------------
+      function drawMoleculeBadge(x, y, radius, fillCol, glowCol, label, alpha) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Soft volumetric aura
+        const g = ctx.createRadialGradient(x, y, radius * 0.2, x, y, radius * 2.2);
+        g.addColorStop(0.0, glowCol);
+        g.addColorStop(1.0, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x, y, radius * 2.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp spherical core
+        ctx.fillStyle = fillCol;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Specular highlight dot
+        ctx.fillStyle = "rgba(255, 255, 255, 0.75)";
+        ctx.beginPath();
+        ctx.arc(x - radius * 0.3, y - radius * 0.3, radius * 0.25, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (label) {
+          ctx.fillStyle = "#FFFFFF";
+          ctx.font = "700 11px -apple-system, BlinkMacSystemFont, 'Inter', sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(label, x, y + radius + 12);
+        }
+
+        ctx.restore();
+      }
+
+      function renderActiveMolecules(t, sun, plant) {
+        const targetChloroX = plant.leftAttachX - 78;
+        const targetChloroY = plant.leftAttachY - 18;
+        const targetStomaX = plant.rightAttachX + 78;
+        const targetStomaY = plant.rightAttachY - 12;
+
+        // 1. ACT 2: Golden Photon Wave Packets traveling from Sun into Chloroplast (12s - 24.5s)
+        const photonWindow = smoothstep(11.8, 13.5, t) * (1 - smoothstep(23.5, 25.0, t));
+        if (photonWindow > 0.01) {
+          const count = 5;
+          for (let i = 0; i < count; i++) {
+            const cycle = ((t - 11.8) * 0.42 + i / count) % 1.0;
+            const p = easeInOutCubic(cycle);
+            const px = lerp(sun.sunX + 20, targetChloroX, p);
+            const py = lerp(sun.sunY + 20, targetChloroY, p) + Math.sin(cycle * Math.PI * 4) * 8;
+            const alpha = photonWindow * Math.sin(cycle * Math.PI);
+
+            // Motion trail
+            ctx.save();
+            ctx.strokeStyle = `rgba(253, 224, 71, ${(alpha * 0.5).toFixed(3)})`;
+            ctx.lineWidth = 3;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(px, py);
+            ctx.lineTo(lerp(sun.sunX + 20, targetChloroX, Math.max(0, p - 0.08)), lerp(sun.sunY + 20, targetChloroY, Math.max(0, p - 0.08)));
+            ctx.stroke();
+            ctx.restore();
+
+            drawMoleculeBadge(px, py, 6.5, "#FDE047", "rgba(253, 224, 71, 0.55)", i === 0 ? "PHOTON" : "", alpha);
+          }
+        }
+
+        // 2. ACT 3: Turquoise Water Molecules (H2O) entering Roots & ascending Xylem (24s - 36.5s)
+        const waterWindow = smoothstep(23.8, 25.5, t) * (1 - smoothstep(35.5, 37.0, t));
+        if (waterWindow > 0.01) {
+          const droplets = [
+            { sx: 255, sy: 1035, delay: 0.0 },
+            { sx: 462, sy: 1030, delay: 0.2 },
+            { sx: 280, sy: 1085, delay: 0.4 },
+            { sx: 435, sy: 1080, delay: 0.6 },
+            { sx: 355, sy: 1100, delay: 0.8 }
+          ];
+          for (let i = 0; i < droplets.length; i++) {
+            const d = droplets[i];
+            const cycle = ((t - 23.8) * 0.36 + d.delay) % 1.0;
+            let wx, wy;
+            if (cycle < 0.42) {
+              // Root hair absorption to stem base (360, 860)
+              const k = easeInOutCubic(cycle / 0.42);
+              wx = lerp(d.sx, 360, k);
+              wy = lerp(d.sy, 860, k);
+            } else {
+              // Capillary ascent up xylem into leaves
+              const k = easeInOutCubic((cycle - 0.42) / 0.58);
+              wx = lerp(360, targetChloroX + 35, k);
+              wy = lerp(860, targetChloroY + 15, k);
+            }
+            const alpha = waterWindow * Math.sin(cycle * Math.PI);
+            drawMoleculeBadge(wx, wy, 7.5, "#38BDF8", "rgba(56, 189, 248, 0.5)", i === 0 ? "H₂O" : "", alpha);
+          }
+        }
+
+        // 3. ACT 4: Slate-Blue CO2 Molecules drifting inward through Stoma Pore (36s - 47.5s)
+        const co2Window = smoothstep(36.0, 37.8, t) * (1 - smoothstep(46.0, 47.5, t));
+        if (co2Window > 0.01) {
+          const streams = [
+            { sx: 590, sy: 650, delay: 0.0 },
+            { sx: 565, sy: 715, delay: 0.25 },
+            { sx: 615, sy: 595, delay: 0.5 },
+            { sx: 540, sy: 680, delay: 0.75 }
+          ];
+          for (let i = 0; i < streams.length; i++) {
+            const s = streams[i];
+            const cycle = ((t - 36.0) * 0.38 + s.delay) % 1.0;
+            const p = easeInOutCubic(cycle);
+            const cx = lerp(s.sx, targetStomaX, p);
+            const cy = lerp(s.sy, targetStomaY + 12, p);
+            const alpha = co2Window * Math.sin(cycle * Math.PI);
+
+            drawMoleculeBadge(cx, cy, 7.5, "#94A3B8", "rgba(148, 163, 184, 0.45)", i === 0 ? "CO₂" : "", alpha);
+          }
+        }
+
+        // 4. ACT 4 & 5: Pure Oxygen (O2) Spheres released upward & Glucose Energy flowing down Phloem (43s - 60s)
+        const o2Window = smoothstep(43.0, 45.5, t) * (1 - smoothstep(58.2, 60.0, t));
+        if (o2Window > 0.01) {
+          const o2Count = 6;
+          for (let i = 0; i < o2Count; i++) {
+            const cycle = ((t - 43.0) * 0.24 + i / o2Count) % 1.0;
+            const p = easeOutCubic(cycle);
+            const originX = i % 2 === 0 ? plant.rightAttachX + 55 : plant.leftAttachX - 45;
+            const originY = i % 2 === 0 ? plant.rightAttachY - 10 : plant.leftAttachY - 15;
+            const ox = originX + Math.sin(cycle * Math.PI * 2 + i) * 38;
+            const oy = lerp(originY, 150, p);
+            const alpha = o2Window * Math.sin(cycle * Math.PI);
+
+            drawMoleculeBadge(ox, oy, 8.0, "#A5F3FC", "rgba(165, 243, 252, 0.55)", i % 3 === 0 ? "O₂" : "", alpha);
+          }
+        }
+
+        // Golden Glucose energy pulses nourishing roots down phloem in Act 5 (48.5s - 59.5s)
+        const sugarWindow = smoothstep(48.5, 50.5, t) * (1 - smoothstep(58.0, 59.8, t));
+        if (sugarWindow > 0.01) {
+          for (let i = 0; i < 3; i++) {
+            const cycle = ((t - 48.5) * 0.34 + i / 3) % 1.0;
+            const p = easeInOutCubic(cycle);
+            const sx = 362;
+            const sy = lerp(plant.rightAttachY, 965, p);
+            const alpha = sugarWindow * Math.sin(cycle * Math.PI);
+            drawMoleculeBadge(sx, sy, 6.5, "#FACC15", "rgba(250, 204, 21, 0.6)", i === 0 ? "GLUCOSE" : "", alpha);
+          }
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // LAYER 5: KINETIC MOTION-GRAPHICS TYPOGRAPHY (CLEAN, ZERO BOXES/PANELS)
+      // -----------------------------------------------------------------------
+      function drawKineticHeader(t, startT, endT, x, y, eyebrow, title, accentCol, align) {
+        const fadeIn = smoothstep(startT, startT + 1.2, t);
+        const fadeOut = 1.0 - smoothstep(endT - 1.2, endT, t);
+        const alpha = clamp01(fadeIn * fadeOut);
+        if (alpha <= 0.005) return;
+
+        const slideY = (1.0 - easeOutCubic(clamp01((t - startT) / 1.2))) * 16;
+        const barW = 130 * easeOutBack(clamp01((t - startT) / 1.4));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.textAlign = align || "center";
+        ctx.textBaseline = "middle";
+
+        // Eyebrow step label
+        ctx.fillStyle = accentCol;
+        ctx.font = "700 15px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.fillText(eyebrow, x, y - 22 + slideY * 0.6);
+
+        // Main bold kinetic headline
+        ctx.fillStyle = "#F8FAFC";
+        ctx.font = "800 32px -apple-system, BlinkMacSystemFont, 'Inter', sans-serif";
+        ctx.fillText(title, x, y + 6 + slideY);
+
+        // Sleek accent underline rule
+        ctx.strokeStyle = accentCol;
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        if (align === "left") {
+          ctx.moveTo(x, y + 28);
+          ctx.lineTo(x + barW, y + 28);
+        } else if (align === "right") {
+          ctx.moveTo(x, y + 28);
+          ctx.lineTo(x - barW, y + 28);
+        } else {
+          ctx.moveTo(x - barW * 0.5, y + 28);
+          ctx.lineTo(x + barW * 0.5, y + 28);
+        }
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      function renderKineticTypography(t) {
+        // Act 1 Hero Title (1.2s - 11.2s)
+        drawKineticHeader(
+          t, 1.2, 11.2,
+          360, 145,
+          "NATURE'S SOLAR ENGINE",
+          "PHOTOSYNTHESIS",
+          "#4ADE80",
+          "center"
+        );
+
+        // Act 2 Callout (13.0s - 23.5s)
+        drawKineticHeader(
+          t, 13.0, 23.5,
+          64, 155,
+          "STEP 01 · CHLOROPLAST",
+          "LIGHT ABSORPTION",
+          "#FACC15",
+          "left"
+        );
+
+        // Act 3 Callout (25.0s - 35.5s)
+        drawKineticHeader(
+          t, 25.0, 35.5,
+          64, 155,
+          "STEP 02 · ROOT XYLEM",
+          "WATER UPTAKE · H₂O",
+          "#38BDF8",
+          "left"
+        );
+
+        // Act 4 Callout (37.0s - 47.5s)
+        drawKineticHeader(
+          t, 37.0, 47.5,
+          656, 155,
+          "STEP 03 · STOMA & SYNTHESIS",
+          "CO₂ → GLUCOSE + O₂",
+          "#34D399",
+          "right"
+        );
+
+        // Act 5 Grand Finale Equation (49.5s - 60.0s — stays crisp & legible through 60.0s)
+        const finaleFade = smoothstep(49.5, 51.8, t);
+        if (finaleFade > 0.005) {
+          const slide = (1.0 - easeOutCubic(clamp01((t - 49.5) / 1.8))) * 14;
+          ctx.save();
+          ctx.globalAlpha = finaleFade;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+
+          ctx.fillStyle = "#4ADE80";
+          ctx.font = "700 15px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.fillText("COMPLETE EQUATION", 360, 118 + slide * 0.5);
+
+          ctx.fillStyle = "#FFFFFF";
+          ctx.font = "800 28px -apple-system, BlinkMacSystemFont, 'Inter', sans-serif";
+          ctx.fillText("SUNLIGHT + H₂O + CO₂", 360, 152 + slide);
+
+          ctx.fillStyle = "#FDE047";
+          ctx.font = "800 28px -apple-system, BlinkMacSystemFont, 'Inter', sans-serif";
+          ctx.fillText("→ GLUCOSE + O₂", 360, 188 + slide);
+
+          ctx.restore();
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // FIXED TOP PROGRESS BAR (y: 0, height: 4px) & RUNNING TIMER (00:00 / 01:00)
+      // -----------------------------------------------------------------------
+      function formatTimer(elapsedSec) {
+        const clamped = Math.min(TOTAL_SECONDS, Math.max(0, Math.floor(elapsedSec + 1e-6)));
+        const mins = String(Math.floor(clamped / 60)).padStart(2, "0");
+        const secs = String(clamped % 60).padStart(2, "0");
+        return `${mins}:${secs} / 01:00`;
+      }
+
+      function renderTopHUD(elapsedSec, progressRatio) {
+        // Dark translucent track fixed at y = 0, height = 4px
+        ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+        ctx.fillRect(0, 0, WIDTH, 4);
+
+        // Emerald-to-Gold progress fill
+        const barGrad = ctx.createLinearGradient(0, 0, WIDTH, 0);
+        barGrad.addColorStop(0.0, "#22C55E");
+        barGrad.addColorStop(0.65, "#4ADE80");
+        barGrad.addColorStop(1.0, "#FACC15");
+        ctx.fillStyle = barGrad;
+        ctx.fillRect(0, 0, WIDTH * clamp01(progressRatio), 4);
+
+        // Minimalist running timer in top-right corner
+        ctx.save();
+        ctx.font = "700 17px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#F8FAFC";
+        ctx.fillText(formatTimer(elapsedSec), 696, 24);
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // MASTER DETERMINISTIC FRAME RENDERER (24 FPS, 60.00s / 1440 FRAMES)
+      // -----------------------------------------------------------------------
+      function renderFrame(frameIndex) {
+        const clampedFrame = Math.min(TOTAL_FRAMES, Math.max(0, frameIndex));
+        const t = clampedFrame / FPS;
+        const progressRatio = clampedFrame / TOTAL_FRAMES;
+
+        // Pure AMOLED Black (#000000) background
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        const cam = getCameraState(t);
+
+        // Apply smooth virtual camera transform
+        ctx.save();
+        ctx.translate(WIDTH * 0.5, HEIGHT * 0.5);
+        ctx.scale(cam.zoom, cam.zoom);
+        ctx.translate(-cam.focusX, -cam.focusY);
+
+        // Layer 1: Sun & diagonal volumetric light beams
+        const sun = renderSunAndVolumetricRays(t, cam);
+
+        // Layer 2: Subterranean soil cross-section & articulated roots
+        renderSoilAndRoots(t, cam);
+
+        // Layer 3: Growing plant stem, leaves, chloroplast & stoma cutaways
+        const plant = renderPlantAndCellularDetail(t, cam);
+
+        // Layer 4: Photons, H2O droplets, CO2 molecules, Glucose & O2 spheres
+        renderActiveMolecules(t, sun, plant);
+
+        ctx.restore();
+
+        // Layer 5: Sharp kinetic typography callouts
+        renderKineticTypography(t);
+
+        // Fixed top 4px progress bar & running timer (00:00 / 01:00)
+        renderTopHUD(t, progressRatio);
+      }
+
+      // -----------------------------------------------------------------------
+      // LOCKED 24 FPS ENGINE ENDING SMOOTHLY AT EXACTLY 60.0 SECONDS (FRAME 1440)
+      // -----------------------------------------------------------------------
+      let currentFrame = 0;
+      let lastTimestamp = null;
+      let accumulator = 0;
+
+      function tick(timestamp) {
+        if (lastTimestamp === null) {
+          lastTimestamp = timestamp;
+          renderFrame(0);
+        }
+
+        const delta = timestamp - lastTimestamp;
+        lastTimestamp = timestamp;
+        accumulator += delta;
+
+        if (accumulator >= FRAME_INTERVAL) {
+          const steps = Math.floor(accumulator / FRAME_INTERVAL);
+          accumulator %= FRAME_INTERVAL;
+
+          currentFrame = Math.min(TOTAL_FRAMES, currentFrame + steps);
+          renderFrame(currentFrame);
+        }
+
+        if (currentFrame < TOTAL_FRAMES) {
+          requestAnimationFrame(tick);
+        }
+      }
+
+      window.addEventListener("load", () => {
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>
