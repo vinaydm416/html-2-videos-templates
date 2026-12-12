@@ -1,0 +1,1133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Where Should 4 Friends Meet? — Montreal 60s Preview</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: #000000;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    canvas {
+      display: block;
+      background: #000000;
+      max-width: 100vw;
+      max-height: 100vh;
+      object-fit: contain;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const canvas = document.getElementById("stage");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      // Exact 720x1280 (9:16 vertical) internal buffer
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      canvas.width = WIDTH;
+      canvas.height = HEIGHT;
+
+      // Locked 24 FPS & exact 60.0s duration (1440 frames)
+      const FPS = 24;
+      const FRAME_INTERVAL = 1000 / FPS;
+      const TOTAL_SECONDS = 60.0;
+      const TOTAL_FRAMES = FPS * TOTAL_SECONDS;
+
+      // -----------------------------------------------------------------------
+      // UTILITY & EASING FUNCTIONS
+      // -----------------------------------------------------------------------
+      const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const smoothstep = (e0, e1, x) => {
+        const t = clamp01((x - e0) / (e1 - e0));
+        return t * t * (3 - 2 * t);
+      };
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp01(t), 3);
+      const easeInOutCubic = (t) => {
+        const x = clamp01(t);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      };
+      const easeOutBack = (t) => {
+        const x = clamp01(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+      };
+
+      // Deterministic PRNG (Mulberry32) so road topology is 100% consistent
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          let t = (a += 0x6d2b79f5);
+          t = Math.imul(t ^ (t >>> 15), t | 1);
+          t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+      const rand = mulberry32(20260412);
+
+      // -----------------------------------------------------------------------
+      // MONTREAL ISLAND PERIMETER & MOUNT ROYAL PARK VOID POLYGONS
+      // -----------------------------------------------------------------------
+      // Organic island silhouette modeled faithfully after the reference layout
+      const islandPolygon = [
+        [285, 224], [340, 218], [405, 222], [468, 238], [528, 268],
+        [585, 312], [634, 368], [674, 428], [696, 488], [704, 545],
+        [698, 608], [682, 668], [656, 725], [634, 775], [622, 822],
+        [612, 868], [588, 916], [552, 962], [506, 1004], [456, 1034],
+        [406, 1052], [356, 1060], [308, 1054], [254, 1042], [192, 1030],
+        [132, 1018], [74, 1008], [26, 996], [16, 958], [22, 922],
+        [52, 908], [108, 900], [168, 888], [218, 868], [254, 838],
+        [272, 795], [264, 745], [236, 712], [194, 692], [176, 654],
+        [192, 614], [156, 588], [106, 574], [52, 560], [22, 535],
+        [18, 488], [26, 438], [56, 412], [86, 372], [116, 318],
+        [162, 268], [222, 236]
+      ];
+
+      // Mount Royal central park void (un-roaded dark island interior in reference)
+      const mountRoyalPolygon = [
+        [356, 634], [386, 626], [414, 636], [428, 662],
+        [420, 694], [392, 712], [362, 704], [344, 678], [346, 650]
+      ];
+
+      // Secondary park / railyard voids for authentic urban texture
+      const parkVoids = [
+        mountRoyalPolygon,
+        [[462, 464], [492, 456], [510, 474], [496, 496], [468, 492]], // Parc Maisonneuve
+        [[278, 434], [304, 428], [318, 446], [302, 464], [276, 456]]  // Jarry / Railyard
+      ];
+
+      function pointInPolygon(px, py, poly) {
+        let inside = false;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+          const xi = poly[i][0], yi = poly[i][1];
+          const xj = poly[j][0], yj = poly[j][1];
+          const intersect =
+            yi > py !== yj > py &&
+            px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-9) + xi;
+          if (intersect) inside = !inside;
+        }
+        return inside;
+      }
+
+      function isValidCityPoint(px, py) {
+        if (!pointInPolygon(px, py, islandPolygon)) return false;
+        for (let i = 0; i < parkVoids.length; i++) {
+          if (pointInPolygon(px, py, parkVoids[i])) return false;
+        }
+        return true;
+      }
+
+      // Compute total perimeter length of Montreal island for smooth draw-on animation
+      let islandPerimeter = 0;
+      const islandSegLengths = [];
+      for (let i = 0; i < islandPolygon.length; i++) {
+        const p0 = islandPolygon[i];
+        const p1 = islandPolygon[(i + 1) % islandPolygon.length];
+        const d = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+        islandSegLengths.push(d);
+        islandPerimeter += d;
+      }
+
+      // -----------------------------------------------------------------------
+      // PROCEDURAL MONTREAL STREET NETWORK & REAL DIJKSTRA SHORTEST-PATH GRAPH
+      // -----------------------------------------------------------------------
+      // Build an authentic rotated Manhattan/Montreal grid (~34 deg NE orientation)
+      // plus diagonal highways (Autoroute 15, Autoroute 40, Rue Sherbrooke, Boul. Saint-Laurent)
+      const nodes = [];
+      const edges = [];
+      const gridLookup = new Map();
+
+      const GRID_STEP = 11.5; // Fine urban block density (~3,600 nodes, ~6,400 edges)
+      const ROT_ANG = -0.54; // Montreal's signature NE-SW street grid angle
+      const COS_A = Math.cos(ROT_ANG);
+      const SIN_A = Math.sin(ROT_ANG);
+      const ORIGIN_X = 360;
+      const ORIGIN_Y = 640;
+
+      function gridToScreen(gx, gy) {
+        // Subtle organic warp so riverfront avenues curve naturally
+        const wx = gx * GRID_STEP;
+        const wy = gy * GRID_STEP;
+        const curve = Math.sin(wx * 0.0065) * 14 + Math.cos(wy * 0.0055) * 10;
+        const rx = wx * COS_A - wy * SIN_A + ORIGIN_X + curve * 0.55;
+        const ry = wx * SIN_A + wy * COS_A + ORIGIN_Y + curve * 0.45;
+        return [rx, ry];
+      }
+
+      const G_MIN = -44;
+      const G_MAX = 44;
+
+      for (let gx = G_MIN; gx <= G_MAX; gx++) {
+        for (let gy = G_MIN; gy <= G_MAX; gy++) {
+          // Slight micro-jitter on residential intersections while keeping avenues straight
+          const isAvenue = gx % 5 === 0 || gy % 6 === 0;
+          const jitterX = isAvenue ? 0 : (rand() - 0.5) * 2.4;
+          const jitterY = isAvenue ? 0 : (rand() - 0.5) * 2.4;
+          const [sx, sy] = gridToScreen(gx, gy);
+          const px = sx + jitterX;
+          const py = sy + jitterY;
+
+          if (isValidCityPoint(px, py)) {
+            const id = nodes.length;
+            nodes.push({
+              id,
+              gx,
+              gy,
+              x: px,
+              y: py,
+              adj: [],
+              dist: [Infinity, Infinity, Infinity, Infinity],
+              parent: [-1, -1, -1, -1],
+              maxDist: Infinity
+            });
+            gridLookup.set(`${gx},${gy}`, id);
+          }
+        }
+      }
+
+      function addEdge(u, v, isArterial) {
+        if (u === undefined || v === undefined || u === v) return;
+        const nu = nodes[u];
+        const nv = nodes[v];
+        const mx = (nu.x + nv.x) * 0.5;
+        const my = (nu.y + nv.y) * 0.5;
+        // Prevent edges from cutting across Mount Royal or water inlets
+        if (!isValidCityPoint(mx, my)) return;
+
+        const baseLen = Math.hypot(nv.x - nu.x, nv.y - nu.y);
+        // Arterials/highways allow faster travel speed (lower edge weight)
+        const weight = isArterial ? baseLen * 0.58 : baseLen * (0.95 + rand() * 0.15);
+
+        const edgeIdx = edges.length;
+        edges.push({
+          u,
+          v,
+          isArterial,
+          d: [Infinity, Infinity, Infinity, Infinity],
+          maxD: Infinity
+        });
+        nu.adj.push({ to: v, weight, edgeIdx });
+        nv.adj.push({ to: u, weight, edgeIdx });
+      }
+
+      // Connect orthogonal Montreal blocks and major arterials
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        const rightId = gridLookup.get(`${n.gx + 1},${n.gy}`);
+        const downId = gridLookup.get(`${n.gx},${n.gy + 1}`);
+
+        if (rightId !== undefined) {
+          const isArt = n.gy % 6 === 0;
+          // Occasional residential dead-end / cul-de-sac for realism
+          if (isArt || rand() > 0.08) {
+            addEdge(n.id, rightId, isArt);
+          }
+        }
+        if (downId !== undefined) {
+          const isArt = n.gx % 5 === 0;
+          if (isArt || rand() > 0.08) {
+            addEdge(n.id, downId, isArt);
+          }
+        }
+        // Diagonal expressway connectors (Autoroute 15 / Decarie / Boulevard)
+        if ((n.gx + n.gy) % 14 === 0) {
+          const diagId = gridLookup.get(`${n.gx + 1},${n.gy + 1}`);
+          if (diagId !== undefined) {
+            addEdge(n.id, diagId, true);
+          }
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // 4 FRIENDS CONFIGURATION (EXACT COLORS, LABELS & LOCATIONS FROM REFERENCE)
+      // -----------------------------------------------------------------------
+      const FRIENDS = [
+        {
+          id: 0,
+          name: "Olivier",
+          neighborhood: "Lachine",
+          label: "Olivier · Lachine",
+          targetX: 215,
+          targetY: 960,
+          color: "#3b82f6",       // Royal Blue
+          glowColor: "#93c5fd",
+          frontColor: "#e0f2fe",
+          searchOrder: 0,         // Search 1 of 4 (8s - 18s)
+          searchStart: 8.0,
+          searchEnd: 18.0,
+          labelOffset: [0, -56]
+        },
+        {
+          id: 1,
+          name: "Florence",
+          neighborhood: "Verdun",
+          label: "Florence · Verdun",
+          targetX: 540,
+          targetY: 855,
+          color: "#34d399",       // Mint Green
+          glowColor: "#6ee7b7",
+          frontColor: "#ecfdf5",
+          searchOrder: 1,         // Search 2 of 4 (18s - 28s)
+          searchStart: 18.0,
+          searchEnd: 28.0,
+          labelOffset: [0, -56]
+        },
+        {
+          id: 2,
+          name: "Antoine",
+          neighborhood: "Cartierville",
+          label: "Antoine · Cartierville",
+          targetX: 162,
+          targetY: 548,
+          color: "#d946ef",       // Vibrant Magenta
+          glowColor: "#f0abfc",
+          frontColor: "#fdf4ff",
+          searchOrder: 2,         // Search 3 of 4 (28s - 38s)
+          searchStart: 28.0,
+          searchEnd: 38.0,
+          labelOffset: [0, -56]
+        },
+        {
+          id: 3,
+          name: "Rosalie",
+          neighborhood: "Olympic Stadium",
+          label: "Rosalie · Olympic Stadium",
+          targetX: 604,
+          targetY: 465,
+          color: "#93c5fd",       // Ice Blue
+          glowColor: "#bfdbfe",
+          frontColor: "#ffffff",
+          searchOrder: 3,         // Search 4 of 4 (38s - 48s)
+          searchStart: 38.0,
+          searchEnd: 48.0,
+          labelOffset: [-26, -56]
+        }
+      ];
+
+      function findNearestNode(tx, ty) {
+        let bestId = 0;
+        let bestD = Infinity;
+        for (let i = 0; i < nodes.length; i++) {
+          const d = Math.hypot(nodes[i].x - tx, nodes[i].y - ty);
+          if (d < bestD) {
+            bestD = d;
+            bestId = i;
+          }
+        }
+        return bestId;
+      }
+
+      // Run authentic Dijkstra shortest-path tree from each of the 4 friends
+      const maxSearchDist = [0, 0, 0, 0];
+
+      FRIENDS.forEach((f, fIdx) => {
+        const startNode = findNearestNode(f.targetX, f.targetY);
+        f.nodeId = startNode;
+        f.x = nodes[startNode].x;
+        f.y = nodes[startNode].y;
+
+        const visited = new Uint8Array(nodes.length);
+        nodes[startNode].dist[fIdx] = 0;
+
+        // Binary min-heap priority queue for fast exact Dijkstra
+        const heap = [[0, startNode]];
+        function pushHeap(item) {
+          heap.push(item);
+          let idx = heap.length - 1;
+          while (idx > 0) {
+            const p = (idx - 1) >> 1;
+            if (heap[p][0] <= heap[idx][0]) break;
+            const tmp = heap[p];
+            heap[p] = heap[idx];
+            heap[idx] = tmp;
+            idx = p;
+          }
+        }
+        function popHeap() {
+          const top = heap[0];
+          const last = heap.pop();
+          if (heap.length > 0) {
+            heap[0] = last;
+            let idx = 0;
+            while (true) {
+              let l = idx * 2 + 1;
+              let r = l + 1;
+              let smallest = idx;
+              if (l < heap.length && heap[l][0] < heap[smallest][0]) smallest = l;
+              if (r < heap.length && heap[r][0] < heap[smallest][0]) smallest = r;
+              if (smallest === idx) break;
+              const tmp = heap[idx];
+              heap[idx] = heap[smallest];
+              heap[smallest] = tmp;
+              idx = smallest;
+            }
+          }
+          return top;
+        }
+
+        while (heap.length > 0) {
+          const [d, u] = popHeap();
+          if (visited[u]) continue;
+          visited[u] = 1;
+          if (d > maxSearchDist[fIdx] && d < Infinity) {
+            maxSearchDist[fIdx] = d;
+          }
+
+          const adj = nodes[u].adj;
+          for (let i = 0; i < adj.length; i++) {
+            const { to, weight } = adj[i];
+            const nd = d + weight;
+            if (nd < nodes[to].dist[fIdx]) {
+              nodes[to].dist[fIdx] = nd;
+              nodes[to].parent[fIdx] = u;
+              pushHeap([nd, to]);
+            }
+          }
+        }
+      });
+
+      // Compute Minimax Optimal Meeting Intersection (minimizes maximum travel time across all 4 friends)
+      let optimalNodeId = 0;
+      let bestMinimaxScore = Infinity;
+      let globalMaxMinimax = 0;
+
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        const m = Math.max(n.dist[0], n.dist[1], n.dist[2], n.dist[3]);
+        n.maxDist = m;
+        if (m < Infinity) {
+          if (m > globalMaxMinimax) globalMaxMinimax = m;
+          // Tie-break slightly by total combined travel time for geometric fairness
+          const sum = n.dist[0] + n.dist[1] + n.dist[2] + n.dist[3];
+          const score = m + sum * 0.04;
+          if (score < bestMinimaxScore) {
+            bestMinimaxScore = score;
+            optimalNodeId = i;
+          }
+        }
+      }
+
+      const optimalNode = nodes[optimalNodeId];
+
+      // Precompute edge distances for every search & minimax convergence
+      for (let i = 0; i < edges.length; i++) {
+        const e = edges[i];
+        const nu = nodes[e.u];
+        const nv = nodes[e.v];
+        for (let f = 0; f < 4; f++) {
+          e.d[f] = Math.max(nu.dist[f], nv.dist[f]);
+        }
+        e.maxD = Math.max(nu.maxDist, nv.maxDist);
+      }
+
+      // Reconstruct the 4 exact shortest street paths from each friend to optimalNodeId
+      const optimalPaths = FRIENDS.map((f, fIdx) => {
+        const pts = [];
+        let curr = optimalNodeId;
+        let guard = 0;
+        while (curr !== -1 && guard < 2000) {
+          pts.push([nodes[curr].x, nodes[curr].y]);
+          if (curr === f.nodeId) break;
+          curr = nodes[curr].parent[fIdx];
+          guard++;
+        }
+        pts.reverse(); // Start at Friend -> end at Optimal Meeting Point
+
+        // Compute cumulative path lengths for smooth constant-speed tracer motion
+        const cumLen = [0];
+        let total = 0;
+        for (let i = 1; i < pts.length; i++) {
+          total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+          cumLen.push(total);
+        }
+        return { pts, cumLen, totalLen: total };
+      });
+
+      // -----------------------------------------------------------------------
+      // OFFSCREEN CACHE FOR BASE DARK CRIMSON ROAD NETWORK (HIGH PERFORMANCE)
+      // -----------------------------------------------------------------------
+      const baseMapCanvas = document.createElement("canvas");
+      baseMapCanvas.width = WIDTH;
+      baseMapCanvas.height = HEIGHT;
+      const bctx = baseMapCanvas.getContext("2d");
+
+      // Pre-render the dark crimson street network onto offscreen layer
+      bctx.lineCap = "round";
+      bctx.lineJoin = "round";
+
+      // Local residential streets
+      bctx.strokeStyle = "#2b0909";
+      bctx.lineWidth = 1.1;
+      bctx.beginPath();
+      for (let i = 0; i < edges.length; i++) {
+        const e = edges[i];
+        if (!e.isArterial) {
+          bctx.moveTo(nodes[e.u].x, nodes[e.u].y);
+          bctx.lineTo(nodes[e.v].x, nodes[e.v].y);
+        }
+      }
+      bctx.stroke();
+
+      // Major arterial avenues & highways
+      bctx.strokeStyle = "#451010";
+      bctx.lineWidth = 2.1;
+      bctx.beginPath();
+      for (let i = 0; i < edges.length; i++) {
+        const e = edges[i];
+        if (e.isArterial) {
+          bctx.moveTo(nodes[e.u].x, nodes[e.u].y);
+          bctx.lineTo(nodes[e.v].x, nodes[e.v].y);
+        }
+      }
+      bctx.stroke();
+
+      // -----------------------------------------------------------------------
+      // RENDERING LAYERS
+      // -----------------------------------------------------------------------
+
+      // 1. Draw Montreal Island Perimeter Boundary & Base Dark Crimson Network
+      function drawIslandAndBaseNetwork(t) {
+        // Perimeter draws smoothly from t = 0.0s to t = 3.8s
+        const drawProg = easeInOutCubic(clamp01(t / 3.8));
+        const roadAlpha = smoothstep(1.2, 4.5, t);
+
+        // Subtle interior dark crimson silhouette fill
+        if (roadAlpha > 0.001) {
+          ctx.save();
+          ctx.globalAlpha = roadAlpha * 0.95;
+          ctx.fillStyle = "#0e0303";
+          ctx.beginPath();
+          for (let i = 0; i < islandPolygon.length; i++) {
+            const p = islandPolygon[i];
+            if (i === 0) ctx.moveTo(p[0], p[1]);
+            else ctx.lineTo(p[0], p[1]);
+          }
+          ctx.closePath();
+          ctx.fill();
+
+          // Blit pre-rendered dark crimson road network
+          ctx.drawImage(baseMapCanvas, 0, 0);
+
+          // Subtle initialization wave pulse across dark crimson roads (3.5s - 8.0s)
+          if (t >= 3.2 && t <= 8.5) {
+            const waveR = ((t - 3.2) / 5.3) * 520;
+            ctx.strokeStyle = "#7f1d1d";
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            for (let i = 0; i < edges.length; i++) {
+              const e = edges[i];
+              if (!e.isArterial) continue;
+              const d = Math.hypot(nodes[e.u].x - 360, nodes[e.u].y - 640);
+              if (Math.abs(d - waveR) < 38) {
+                ctx.moveTo(nodes[e.u].x, nodes[e.u].y);
+                ctx.lineTo(nodes[e.v].x, nodes[e.v].y);
+              }
+            }
+            ctx.stroke();
+          }
+
+          ctx.restore();
+        }
+
+        // Crisp glowing crimson perimeter outline
+        const targetLen = islandPerimeter * drawProg;
+        if (targetLen > 0.5) {
+          ctx.save();
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+
+          // Outer subtle crimson halo
+          ctx.strokeStyle = "rgba(185, 28, 28, 0.35)";
+          ctx.lineWidth = 7;
+          tracePerimeter(targetLen);
+          ctx.stroke();
+
+          // Core sharp crimson coastline
+          ctx.strokeStyle = "#b91c1c";
+          ctx.lineWidth = 2.6;
+          tracePerimeter(targetLen);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      function tracePerimeter(maxDist) {
+        ctx.beginPath();
+        let accumulated = 0;
+        for (let i = 0; i < islandPolygon.length; i++) {
+          const p0 = islandPolygon[i];
+          const p1 = islandPolygon[(i + 1) % islandPolygon.length];
+          const segLen = islandSegLengths[i];
+
+          if (i === 0) ctx.moveTo(p0[0], p0[1]);
+
+          if (accumulated + segLen <= maxDist) {
+            ctx.lineTo(p1[0], p1[1]);
+            accumulated += segLen;
+          } else {
+            const rem = Math.max(0, maxDist - accumulated);
+            const frac = rem / segLen;
+            ctx.lineTo(lerp(p0[0], p1[0], frac), lerp(p0[1], p1[1], frac));
+            break;
+          }
+        }
+      }
+
+      // 2. Draw Live Dijkstra Shortest-Path Wavefronts & Multi-Color Isochrone Heatmap
+      function drawWavefronts(t) {
+        if (t < 8.0) return;
+
+        ctx.save();
+        ctx.lineCap = "round";
+
+        // Phase A (8s - 48s): Sequential BFS/Dijkstra Searches 1..4
+        // Earlier searches remain softly illuminated in the background while active search blazes bright
+        for (let f = 0; f < 4; f++) {
+          const friend = FRIENDS[f];
+          if (t < friend.searchStart) continue;
+
+          const isCurrentSearch = t >= friend.searchStart && t < friend.searchEnd;
+          const postSearchAge = Math.max(0, t - friend.searchEnd);
+          // Smoothly attenuate completed search brightness once next search begins
+          const fadeAfterSearch = isCurrentSearch ? 1.0 : Math.max(0.22, 1.0 - postSearchAge * 0.14);
+          // Fade out individual search layers smoothly as minimax convergence takes over at 48s
+          const convergenceFade = 1.0 - smoothstep(47.5, 51.5, t);
+          const masterAlpha = fadeAfterSearch * convergenceFade;
+
+          if (masterAlpha <= 0.01) continue;
+
+          const progress = easeInOutCubic(
+            clamp01((t - friend.searchStart) / (friend.searchEnd - friend.searchStart))
+          );
+          const maxD = maxSearchDist[f] * 1.03;
+          const currentRadius = progress * maxD;
+          const frontBand = 46;
+
+          // Batch 1: Visited street network body
+          ctx.globalAlpha = masterAlpha * (isCurrentSearch ? 0.68 : 0.45);
+          ctx.strokeStyle = friend.color;
+          ctx.lineWidth = isCurrentSearch ? 1.35 : 1.05;
+          ctx.beginPath();
+          for (let i = 0; i < edges.length; i++) {
+            const e = edges[i];
+            const ed = e.d[f];
+            if (ed <= currentRadius - frontBand * 0.45) {
+              ctx.moveTo(nodes[e.u].x, nodes[e.u].y);
+              ctx.lineTo(nodes[e.v].x, nodes[e.v].y);
+            }
+          }
+          ctx.stroke();
+
+          // Batch 2: Leading white-tinted Dijkstra frontier band (active during search)
+          if (isCurrentSearch && progress < 0.995) {
+            ctx.globalAlpha = 0.95;
+            ctx.strokeStyle = friend.frontColor;
+            ctx.lineWidth = 2.3;
+            ctx.beginPath();
+            for (let i = 0; i < edges.length; i++) {
+              const e = edges[i];
+              const ed = e.d[f];
+              if (ed <= currentRadius && ed > currentRadius - frontBand) {
+                ctx.moveTo(nodes[e.u].x, nodes[e.u].y);
+                ctx.lineTo(nodes[e.v].x, nodes[e.v].y);
+              }
+            }
+            ctx.stroke();
+          }
+        }
+
+        // Phase B (47.5s - 60.0s): Minimax Isochrone Contour Map & Convergence Pulse
+        const convVis = smoothstep(47.5, 50.5, t);
+        if (convVis > 0.001) {
+          // Draw concentric travel-time isochrone bands around the optimal center
+          // Band 1: Outer (Royal Blue -> Magenta)
+          // Band 2: Mid (Mint Green)
+          // Band 3: Inner Core (Ice Blue -> Golden White)
+          const bands = [
+            { minR: 0.56, maxR: 1.02, color: "#3b82f6", alpha: 0.42, lw: 1.15 },
+            { minR: 0.34, maxR: 0.56, color: "#d946ef", alpha: 0.55, lw: 1.3 },
+            { minR: 0.16, maxR: 0.34, color: "#34d399", alpha: 0.72, lw: 1.5 },
+            { minR: 0.00, maxR: 0.16, color: "#fde047", alpha: 0.92, lw: 1.85 }
+          ];
+
+          // Animated inward contracting radar pulse across the minimax field (48s - 54s)
+          const implosionProg = easeInOutCubic(clamp01((t - 48.0) / 5.5));
+          const sweepR = lerp(globalMaxMinimax, bestMinimaxScore, implosionProg);
+
+          for (let b = 0; b < bands.length; b++) {
+            const band = bands[b];
+            const lo = bestMinimaxScore + (globalMaxMinimax - bestMinimaxScore) * band.minR;
+            const hi = bestMinimaxScore + (globalMaxMinimax - bestMinimaxScore) * band.maxR;
+
+            ctx.globalAlpha = convVis * band.alpha;
+            ctx.strokeStyle = band.color;
+            ctx.lineWidth = band.lw;
+            ctx.beginPath();
+            for (let i = 0; i < edges.length; i++) {
+              const e = edges[i];
+              if (e.maxD >= lo && e.maxD < hi) {
+                ctx.moveTo(nodes[e.u].x, nodes[e.u].y);
+                ctx.lineTo(nodes[e.v].x, nodes[e.v].y);
+              }
+            }
+            ctx.stroke();
+          }
+
+          // Luminous contracting ring highlighting the minimax frontier
+          if (t < 54.5) {
+            ctx.globalAlpha = convVis * (1 - smoothstep(53.0, 54.5, t)) * 0.9;
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            for (let i = 0; i < edges.length; i++) {
+              const e = edges[i];
+              if (Math.abs(e.maxD - sweepR) < 28) {
+                ctx.moveTo(nodes[e.u].x, nodes[e.u].y);
+                ctx.lineTo(nodes[e.v].x, nodes[e.v].y);
+              }
+            }
+            ctx.stroke();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // 3. Draw Optimal Shortest-Path Routes & Moving Friend Commuter Beacons (49.5s - 60s)
+      function drawOptimalConvergenceRoutes(t) {
+        if (t < 49.0) return;
+
+        // Routes trace smoothly from each friend along the actual street network between 49.5s and 56.5s
+        const routeProg = easeInOutCubic(clamp01((t - 49.5) / 7.0));
+        const routeAlpha = smoothstep(49.0, 50.2, t);
+
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        for (let f = 0; f < 4; f++) {
+          const friend = FRIENDS[f];
+          const pathData = optimalPaths[f];
+          const targetDist = pathData.totalLen * routeProg;
+          if (targetDist <= 0.5) continue;
+
+          // Trace polyline up to targetDist
+          let headX = pathData.pts[0][0];
+          let headY = pathData.pts[0][1];
+
+          function traceRoutePath() {
+            ctx.beginPath();
+            ctx.moveTo(pathData.pts[0][0], pathData.pts[0][1]);
+            for (let i = 1; i < pathData.pts.length; i++) {
+              const d0 = pathData.cumLen[i - 1];
+              const d1 = pathData.cumLen[i];
+              if (d1 <= targetDist) {
+                ctx.lineTo(pathData.pts[i][0], pathData.pts[i][1]);
+                headX = pathData.pts[i][0];
+                headY = pathData.pts[i][1];
+              } else {
+                const segFrac = clamp01((targetDist - d0) / (d1 - d0 + 1e-6));
+                headX = lerp(pathData.pts[i - 1][0], pathData.pts[i][0], segFrac);
+                headY = lerp(pathData.pts[i - 1][1], pathData.pts[i][1], segFrac);
+                ctx.lineTo(headX, headY);
+                break;
+              }
+            }
+          }
+
+          // Outer colored glow stroke
+          ctx.globalAlpha = routeAlpha * 0.45;
+          ctx.strokeStyle = friend.color;
+          ctx.lineWidth = 9;
+          traceRoutePath();
+          ctx.stroke();
+
+          // Crisp inner core route stroke
+          ctx.globalAlpha = routeAlpha * 0.98;
+          ctx.strokeStyle = friend.frontColor;
+          ctx.lineWidth = 3.6;
+          traceRoutePath();
+          ctx.stroke();
+
+          // Live traveling beacon dot moving along the street path
+          ctx.globalAlpha = routeAlpha;
+          ctx.fillStyle = friend.color;
+          ctx.beginPath();
+          ctx.arc(headX, headY, 8.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          ctx.arc(headX, headY, 4.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Optimal Meeting Point Beacon (Outremont / Mile End intersection)
+        const beaconPop = easeOutBack(clamp01((t - 51.0) / 1.4));
+        if (beaconPop > 0.001) {
+          const ox = optimalNode.x;
+          const oy = optimalNode.y;
+          const arrivalBoost = smoothstep(55.5, 57.5, t);
+          const pulse = Math.sin(t * 5.0) * 0.5 + 0.5;
+
+          // Expanding golden radar rings
+          const ringR = (22 + ((t * 28) % 44)) * beaconPop;
+          const ringAlpha = (1 - ((t * 28) % 44) / 44) * (0.65 + arrivalBoost * 0.35);
+          ctx.globalAlpha = ringAlpha;
+          ctx.strokeStyle = "#fde047";
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(ox, oy, ringR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Outer golden badge
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = "rgba(10, 12, 18, 0.92)";
+          ctx.beginPath();
+          ctx.arc(ox, oy, (17 + pulse * 2.5 + arrivalBoost * 3) * beaconPop, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.strokeStyle = "#fde047";
+          ctx.lineWidth = 3.5;
+          ctx.stroke();
+
+          // Crisp white center star/core
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          ctx.arc(ox, oy, (7.5 + arrivalBoost * 2.5) * beaconPop, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Compact clean meeting label pill below optimal point
+          const pillW = 216;
+          const pillH = 28;
+          const px = ox - pillW * 0.5;
+          const py = oy + 26;
+
+          ctx.fillStyle = "rgba(8, 10, 14, 0.92)";
+          drawRoundedRect(px, py, pillW, pillH, 8);
+          ctx.fill();
+          ctx.strokeStyle = "#fde047";
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+
+          ctx.font = "700 13.5px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif";
+          ctx.fillStyle = "#fef08a";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("Outremont · Optimal Hub", ox, py + pillH * 0.5 + 0.5);
+        }
+
+        ctx.restore();
+      }
+
+      // 4. Draw 4 Friend Avatars & Crisp Pill Labels (matching reference icons & styling)
+      function drawRoundedRect(x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+      }
+
+      function drawFriendMarkers(t) {
+        for (let i = 0; i < FRIENDS.length; i++) {
+          const f = FRIENDS[i];
+          // Staggered pop-in between 3.6s and 6.8s
+          const popT = clamp01((t - (3.6 + i * 0.65)) / 1.1);
+          const scale = easeOutBack(popT);
+          if (scale <= 0.001) continue;
+
+          const isActiveSearch = t >= f.searchStart && t < f.searchEnd;
+          const pulseBoost = isActiveSearch ? 1.0 + Math.sin((t - f.searchStart) * 5.2) * 0.08 : 1.0;
+
+          ctx.save();
+          ctx.translate(f.x, f.y);
+
+          // Active search radial sonar pulse ring
+          if (isActiveSearch) {
+            const pCycle = ((t - f.searchStart) * 1.15) % 1;
+            ctx.save();
+            ctx.strokeStyle = f.color;
+            ctx.globalAlpha = (1 - pCycle) * 0.85;
+            ctx.lineWidth = 2.6;
+            ctx.beginPath();
+            ctx.arc(0, 0, 26 + pCycle * 42, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          ctx.scale(scale * pulseBoost, scale * pulseBoost);
+
+          // Outer dark backing circle
+          const R = 24;
+          ctx.fillStyle = "#08090d";
+          ctx.beginPath();
+          ctx.arc(0, 0, R, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Colored ring border (exact match to reference avatar circles)
+          ctx.strokeStyle = f.color;
+          ctx.lineWidth = 3.6;
+          ctx.beginPath();
+          ctx.arc(0, 0, R, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Crisp vector person silhouette inside circle
+          ctx.fillStyle = f.color;
+          // Head
+          ctx.beginPath();
+          ctx.arc(0, -5.5, 5.6, 0, Math.PI * 2);
+          ctx.fill();
+          // Shoulders / torso arc
+          ctx.beginPath();
+          ctx.arc(0, 12.5, 11.2, Math.PI * 1.12, Math.PI * 1.88);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.restore();
+
+          // Pill Label Badge above avatar (exact typography & border style from reference)
+          const labelAlpha = smoothstep(4.2 + i * 0.65, 5.2 + i * 0.65, t);
+          if (labelAlpha > 0.01) {
+            ctx.save();
+            ctx.globalAlpha = labelAlpha;
+            ctx.font = "700 14.5px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif";
+            const textW = ctx.measureText(f.label).width;
+            const pillW = textW + 24;
+            const pillH = 29;
+            const px = f.x + f.labelOffset[0] - pillW * 0.5;
+            const py = f.y + f.labelOffset[1];
+
+            // Dark pill fill
+            ctx.fillStyle = "rgba(8, 10, 15, 0.92)";
+            drawRoundedRect(px, py, pillW, pillH, 7);
+            ctx.fill();
+
+            // Colored border matching friend node
+            ctx.strokeStyle = f.color;
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+
+            // Crisp text
+            ctx.fillStyle = f.glowColor;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(f.label, px + pillW * 0.5, py + pillH * 0.5 + 0.5);
+            ctx.restore();
+          }
+        }
+      }
+
+      // 5. Typography & Dynamic Telemetry Header + Bottom "M O N T R E A L" Label
+      function drawTypographyAndTelemetry(t) {
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        // Headline & Subheader transitions across the 60s continuous sequence
+        const titleY = 96;
+        const subY = 140;
+
+        if (t < 10.0) {
+          // 0s - 10s: "Where should 4 friends meet?"
+          const fadeIn = smoothstep(0.4, 1.6, t);
+          const fadeOut = 1 - smoothstep(9.0, 10.0, t);
+          ctx.globalAlpha = fadeIn * fadeOut;
+
+          ctx.font = "800 38px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif";
+          ctx.fillStyle = "#60a5fa";
+          ctx.fillText("Where should 4 friends meet?", WIDTH * 0.5, titleY);
+
+          ctx.font = "600 18px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif";
+          ctx.fillStyle = "#94a3b8";
+          ctx.fillText("Shortest-path road network analysis", WIDTH * 0.5, subY);
+        } else if (t < 48.5) {
+          // 10s - 48.5s: "One by one · 39,058 roads" with live road counter & Search X of 4
+          const fadeIn = smoothstep(9.6, 10.6, t);
+          const fadeOut = 1 - smoothstep(47.6, 48.5, t);
+          ctx.globalAlpha = fadeIn * fadeOut;
+
+          // Live road counter smoothly accumulates to 39,058 across the 4 searches
+          const roadRatio = clamp01((t - 8.0) / 40.0);
+          const currentRoads = Math.min(39058, Math.round(roadRatio * 39058));
+          const formattedRoads = currentRoads.toLocaleString("en-US");
+
+          ctx.font = "800 37px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif";
+          const part1 = "One by one · ";
+          const part2 = `${formattedRoads} `;
+          const part3 = "roads";
+
+          const w1 = ctx.measureText(part1).width;
+          const w2 = ctx.measureText(part2).width;
+          ctx.font = "600 26px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif";
+          const w3 = ctx.measureText(part3).width;
+          const totalW = w1 + w2 + w3;
+          let curX = WIDTH * 0.5 - totalW * 0.5;
+
+          ctx.textAlign = "left";
+          ctx.font = "800 37px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif";
+          ctx.fillStyle = "#60a5fa";
+          ctx.fillText(part1, curX, titleY);
+          curX += w1;
+
+          ctx.fillStyle = "#93c5fd";
+          ctx.fillText(part2, curX, titleY);
+          curX += w2;
+
+          ctx.font = "600 26px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif";
+          ctx.fillStyle = "#cbd5e1";
+          ctx.fillText(part3, curX, titleY + 2);
+
+          // Determine active friend search (1 of 4 -> 4 of 4)
+          let activeFriend = FRIENDS[0];
+          if (t >= 38.0) activeFriend = FRIENDS[3];
+          else if (t >= 28.0) activeFriend = FRIENDS[2];
+          else if (t >= 18.0) activeFriend = FRIENDS[1];
+
+          ctx.textAlign = "center";
+          ctx.font = "700 20px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif";
+          ctx.fillStyle = "#f8fafc";
+          ctx.fillText(
+            `Search ${activeFriend.searchOrder + 1} of 4 · ${activeFriend.name}`,
+            WIDTH * 0.5,
+            subY
+          );
+        } else {
+          // 48.5s - 60.0s: "Optimal Meeting Point Found"
+          const fadeIn = smoothstep(48.3, 49.4, t);
+          ctx.globalAlpha = fadeIn;
+
+          ctx.font = "800 37px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif";
+          ctx.fillStyle = "#fde047";
+          ctx.fillText("Optimal Meeting Point Found", WIDTH * 0.5, titleY);
+
+          ctx.font = "700 19px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif";
+          ctx.fillStyle = "#e2e8f0";
+          ctx.fillText("Minimizing Max Travel Time · Outremont", WIDTH * 0.5, subY);
+        }
+
+        // Bottom city signature: "M O N T R E A L"
+        const cityAlpha = smoothstep(1.0, 2.8, t);
+        ctx.globalAlpha = cityAlpha;
+        ctx.font = "800 26px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif";
+        ctx.fillStyle = "#f8fafc";
+        const cityChars = ["M", "O", "N", "T", "R", "E", "A", "L"];
+        const spacing = 26;
+        const startX = WIDTH * 0.5 - ((cityChars.length - 1) * spacing) * 0.5;
+        for (let i = 0; i < cityChars.length; i++) {
+          ctx.fillText(cityChars[i], startX + i * spacing, 1215);
+        }
+
+        ctx.restore();
+      }
+
+      // 6. Top Fixed Progress Bar (y=0..4) & Running Elapsed Timer (`00:00 / 01:00` at y=26)
+      function formatTimer(elapsedSec) {
+        const clamped = Math.min(TOTAL_SECONDS, Math.max(0, Math.floor(elapsedSec + 1e-6)));
+        const mins = String(Math.floor(clamped / 60)).padStart(2, "0");
+        const secs = String(clamped % 60).padStart(2, "0");
+        return `${mins}:${secs} / 01:00`;
+      }
+
+      function drawTopHUD(elapsedSec, progressRatio) {
+        // Track at very top edge (y = 0..4)
+        ctx.fillStyle = "rgba(255, 255, 255, 0.16)";
+        ctx.fillRect(0, 0, WIDTH, 4);
+
+        // Smooth progress fill
+        ctx.fillStyle = "#60a5fa";
+        ctx.fillRect(0, 0, WIDTH * clamp01(progressRatio), 4);
+
+        // Clean elapsed timer at top-right (y = 26)
+        ctx.save();
+        ctx.font = "600 18px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace";
+        ctx.fillStyle = "#e2e8f0";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "top";
+        ctx.fillText(formatTimer(elapsedSec), 700, 26);
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // MASTER FRAME RENDERER & LOCKED 24 FPS LOOP
+      // -----------------------------------------------------------------------
+      function renderFrame(frameIndex) {
+        const wrappedFrame = frameIndex % TOTAL_FRAMES;
+        const elapsedSec = wrappedFrame / FPS;
+        const progressRatio = wrappedFrame / TOTAL_FRAMES;
+
+        // Pure AMOLED Black background (#000000)
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Continuous 60-second visualization layers
+        drawIslandAndBaseNetwork(elapsedSec);
+        drawWavefronts(elapsedSec);
+        drawOptimalConvergenceRoutes(elapsedSec);
+        drawFriendMarkers(elapsedSec);
+        drawTypographyAndTelemetry(elapsedSec);
+        drawTopHUD(elapsedSec, progressRatio);
+      }
+
+      let currentFrame = 0;
+      let lastTimestamp = null;
+      let accumulator = 0;
+
+      function tick(timestamp) {
+        if (lastTimestamp === null) {
+          lastTimestamp = timestamp;
+          renderFrame(0);
+        }
+
+        const delta = timestamp - lastTimestamp;
+        lastTimestamp = timestamp;
+        accumulator += delta;
+
+        if (accumulator >= FRAME_INTERVAL) {
+          const steps = Math.floor(accumulator / FRAME_INTERVAL);
+          accumulator %= FRAME_INTERVAL;
+
+          currentFrame = (currentFrame + steps) % TOTAL_FRAMES;
+          renderFrame(currentFrame);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      window.addEventListener("load", () => {
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

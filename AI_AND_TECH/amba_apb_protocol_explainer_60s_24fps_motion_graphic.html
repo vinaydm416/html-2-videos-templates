@@ -1,0 +1,1777 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AMBA APB Protocol Explainer — 60s 24FPS Motion Graphic</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      background-color: #F4F1EA;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    canvas {
+      display: block;
+      background-color: #FAF9F5;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. CANVAS & 9:16 LOGICAL RESOLUTION (720 x 1280) @ 24 FPS x 60 SECONDS
+      // =========================================================================
+      const W = 720;
+      const H = 1280;
+      const TARGET_FPS = 24;
+      const FRAME_MS = 1000 / TARGET_FPS; // 41.6667 ms
+      const DURATION = 60.0;
+      const TOTAL_FRAMES = TARGET_FPS * DURATION; // 1440 frames
+
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = W / H;
+        const windowRatio = vw / vh;
+
+        let displayW, displayH;
+        if (windowRatio < targetRatio) {
+          displayW = vw;
+          displayH = vw / targetRatio;
+        } else {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.style.width = `${displayW}px`;
+        canvas.style.height = `${displayH}px`;
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+
+      // =========================================================================
+      // 2. CLAUDE EDITORIAL COLOR PALETTE & EASING HELPERS
+      // =========================================================================
+      const PAL = {
+        bg: '#FAF9F5',
+        surface: '#FFFFFF',
+        surfaceWarm: '#F3EFE6',
+        gridMajor: 'rgba(24, 24, 27, 0.065)',
+        gridMinor: 'rgba(24, 24, 27, 0.032)',
+        ink: '#18181B',
+        inkSoft: '#52525B',
+        muted: '#8E8E98',
+        border: '#DFDCD2',
+        borderStrong: '#18181B',
+        claude: '#D97757',      // Warm Terracotta / Coral
+        claudeLight: 'rgba(217, 119, 87, 0.12)',
+        claudeMid: 'rgba(217, 119, 87, 0.25)',
+        teal: '#0D9488',        // Peripheral / Ready Accent
+        tealLight: 'rgba(13, 148, 136, 0.12)',
+        indigo: '#4F46E5',      // Address / Setup Phase
+        indigoLight: 'rgba(79, 70, 229, 0.11)',
+        amber: '#D97706',       // Wait State / Enable Phase
+        amberLight: 'rgba(217, 119, 6, 0.13)',
+        rose: '#E11D48'
+      };
+
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+      const easeInOutCubic = (t) => {
+        const x = clamp(t, 0, 1);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      };
+      const easeOutBack = (t) => {
+        const x = clamp(t, 0, 1);
+        const c1 = 1.65;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+      };
+      const easeInOutSine = (t) => -(Math.cos(Math.PI * clamp(t, 0, 1)) - 1) / 2;
+
+      function formatTimer(sec) {
+        const s = clamp(Math.floor(sec + 1e-6), 0, 60);
+        const mm = String(Math.floor(s / 60)).padStart(2, '0');
+        const ss = String(s % 60).padStart(2, '0');
+        return `${mm}:${ss} / 01:00`;
+      }
+
+      // =========================================================================
+      // 3. ARCHITECTURAL WHITE GRID BACKGROUND & CLAUDE CODE-STYLE PRIMITIVES
+      // =========================================================================
+      function drawBlueprintGrid(t, sceneShiftX, sceneShiftY) {
+        ctx.fillStyle = PAL.bg;
+        ctx.fillRect(0, 0, W, H);
+
+        // Subtle parallax drifting drafting grid
+        const minorStep = 24;
+        const majorStep = 120;
+        const offX = ((t * 9 + sceneShiftX * 0.4) % majorStep + majorStep) % majorStep;
+        const offY = ((t * 6 + sceneShiftY * 0.4) % majorStep + majorStep) % majorStep;
+
+        ctx.lineWidth = 1;
+        // Minor grid lines
+        ctx.strokeStyle = PAL.gridMinor;
+        ctx.beginPath();
+        for (let x = offX % minorStep; x < W; x += minorStep) {
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, H);
+        }
+        for (let y = offY % minorStep; y < H; y += minorStep) {
+          ctx.moveTo(0, y);
+          ctx.lineTo(W, y);
+        }
+        ctx.stroke();
+
+        // Major grid lines
+        ctx.strokeStyle = PAL.gridMajor;
+        ctx.beginPath();
+        for (let x = offX; x < W; x += majorStep) {
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, H);
+        }
+        for (let y = offY; y < H; y += majorStep) {
+          ctx.moveTo(0, y);
+          ctx.lineTo(W, y);
+        }
+        ctx.stroke();
+      }
+
+      function drawCard(x, y, w, h, opts = {}) {
+        const {
+          fill = PAL.surface,
+          stroke = PAL.border,
+          strokeW = 1.6,
+          radius = 12,
+          accent = null,
+          shadow = true
+        } = opts;
+
+        ctx.save();
+        if (shadow) {
+          ctx.fillStyle = 'rgba(24, 24, 27, 0.045)';
+          ctx.beginPath();
+          ctx.roundRect(x + 3, y + 4, w, h, radius);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = fill;
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = strokeW;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, radius);
+        ctx.fill();
+        ctx.stroke();
+
+        if (accent) {
+          ctx.fillStyle = accent;
+          ctx.beginPath();
+          ctx.roundRect(x, y + 10, 4.5, h - 20, 2.5);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Claude Code terminal/spec block header
+      function drawSceneHeader(t, localT, sceneDur, indexStr, title, subtitle) {
+        const inProg = easeOutCubic(clamp(localT / 0.45, 0, 1));
+        const outProg = 1 - easeInOutCubic(clamp((localT - (sceneDur - 0.35)) / 0.35, 0, 1));
+        const alpha = inProg * outProg;
+        const slideX = (1 - inProg) * 32 - (1 - outProg) * 32;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(48 + slideX, 78);
+
+        // Claude asterisk / starburst vector mark
+        ctx.save();
+        ctx.translate(12, 12);
+        ctx.rotate(t * 0.9);
+        ctx.strokeStyle = PAL.claude;
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = 'round';
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * -9, Math.sin(a) * -9);
+          ctx.lineTo(Math.cos(a) * 9, Math.sin(a) * 9);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Monospace Claude Code prompt tag
+        ctx.font = '700 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = PAL.claude;
+        ctx.fillText(`AMBA APB // ${indexStr}`, 34, 12);
+
+        // Clean Editorial Serif/Sans Headline
+        ctx.font = '800 38px Georgia, "Times New Roman", serif';
+        ctx.fillStyle = PAL.ink;
+        ctx.fillText(title, 0, 52);
+
+        // Concise Monospace Sub-spec
+        ctx.font = '500 17px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.inkSoft;
+        ctx.fillText(subtitle, 0, 86);
+
+        // Crisp hairline divider
+        ctx.fillStyle = PAL.border;
+        ctx.fillRect(0, 108, (W - 96) * inProg, 1.5);
+
+        ctx.restore();
+      }
+
+      // Draw animated signal packet moving along orthogonal polyline
+      function drawSignalPacket(points, progress, color, label) {
+        const p = clamp(progress, 0, 1);
+        // Compute total path length
+        let totalLen = 0;
+        const segLens = [];
+        for (let i = 0; i < points.length - 1; i++) {
+          const l = Math.hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
+          segLens.push(l);
+          totalLen += l;
+        }
+        let targetDist = totalLen * p;
+        let px = points[0].x;
+        let py = points[0].y;
+        for (let i = 0; i < segLens.length; i++) {
+          if (targetDist <= segLens[i] || i === segLens.length - 1) {
+            const f = segLens[i] > 0 ? clamp(targetDist / segLens[i], 0, 1) : 0;
+            px = lerp(points[i].x, points[i + 1].x, f);
+            py = lerp(points[i].y, points[i + 1].y, f);
+            break;
+          }
+          targetDist -= segLens[i];
+        }
+
+        ctx.save();
+        // Outer halo
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.22;
+        ctx.beginPath();
+        ctx.arc(px, py, 13, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp core node
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(px, py, 6.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = PAL.surface;
+        ctx.beginPath();
+        ctx.arc(px, py, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (label) {
+          ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          const tw = ctx.measureText(label).width + 14;
+          ctx.fillStyle = PAL.ink;
+          ctx.beginPath();
+          ctx.roundRect(px - tw / 2, py - 30, tw, 19, 5);
+          ctx.fill();
+
+          ctx.fillStyle = PAL.surface;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, px, py - 20.5);
+        }
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SCENE 1 (0s - 10s): SOC ARCHITECTURE — MASTER, BRIDGE & APB SLAVES
+      // =========================================================================
+      function renderScene1(t, localT, dur) {
+        drawSceneHeader(
+          t,
+          localT,
+          dur,
+          '01 / 06 · TOPOLOGY',
+          'Advanced Peripheral Bus',
+          '> Low-power register interface in ARM AMBA'
+        );
+
+        const s1 = easeOutBack(clamp((localT - 0.3) / 0.55, 0, 1));
+        const s2 = easeOutBack(clamp((localT - 0.65) / 0.55, 0, 1));
+        const s3 = easeOutBack(clamp((localT - 1.0) / 0.55, 0, 1));
+
+        ctx.save();
+        // 1. High-Speed CPU / AXI-AHB System Domain (Top)
+        ctx.save();
+        ctx.globalAlpha = s1;
+        ctx.translate(0, (1 - s1) * -20);
+        drawCard(64, 224, W - 128, 126, {
+          fill: PAL.surface,
+          stroke: PAL.ink,
+          strokeW: 2.0,
+          accent: PAL.indigo
+        });
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.indigo;
+        ctx.fillText('HIGH-SPEED SYSTEM BUS // AHB / AXI', 92, 252);
+
+        ctx.font = '800 24px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = PAL.ink;
+        ctx.fillText('ARM Cortex CPU & DMA', 92, 286);
+
+        ctx.font = '500 14.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.inkSoft;
+        ctx.fillText('Pipelined bursts · High clock frequency', 92, 318);
+        ctx.restore();
+
+        // Vertical High-Speed Link from CPU to APB Bridge
+        ctx.save();
+        ctx.globalAlpha = s2;
+        ctx.strokeStyle = PAL.indigo;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(W / 2, 350);
+        ctx.lineTo(W / 2, 418);
+        ctx.stroke();
+
+        // 2. APB BRIDGE (THE SOLE APB MASTER)
+        ctx.translate(0, (1 - s2) * -16);
+        drawCard(104, 418, W - 208, 152, {
+          fill: PAL.surfaceWarm,
+          stroke: PAL.claude,
+          strokeW: 2.4,
+          accent: PAL.claude
+        });
+
+        // Badge: SOLE MASTER
+        ctx.fillStyle = PAL.claude;
+        ctx.beginPath();
+        ctx.roundRect(W - 252, 434, 126, 24, 6);
+        ctx.fill();
+        ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.surface;
+        ctx.textAlign = 'center';
+        ctx.fillText('ONLY MASTER', W - 189, 446);
+
+        ctx.textAlign = 'left';
+        ctx.font = '700 13.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.claude;
+        ctx.fillText('PROTOCOL TRANSLATOR', 132, 446);
+
+        ctx.font = '800 26px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = PAL.ink;
+        ctx.fillText('AHB / AXI → APB Bridge', 132, 482);
+
+        ctx.font = '500 14.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.inkSoft;
+        ctx.fillText('• Latches PADDR & PWRITE', 132, 516);
+        ctx.fillText('• Decodes PSELx for 1 target slave', 132, 540);
+        ctx.restore();
+
+        // 3. Shared APB Bus Trunk & 4 Peripheral Slaves
+        const trunkTopY = 570;
+        const trunkBusY = 636;
+        ctx.save();
+        ctx.globalAlpha = s3;
+
+        // Vertical drop from Bridge to APB Trunk
+        ctx.strokeStyle = PAL.claude;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(W / 2, trunkTopY);
+        ctx.lineTo(W / 2, trunkBusY);
+        ctx.stroke();
+
+        // Horizontal Shared APB Trunk Line
+        ctx.beginPath();
+        ctx.moveTo(118, trunkBusY);
+        ctx.lineTo(W - 118, trunkBusY);
+        ctx.stroke();
+
+        ctx.font = '700 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.claude;
+        ctx.textAlign = 'center';
+        ctx.fillText('SHARED APB BUS: PCLK · PADDR · PWDATA · PRDATA · PENABLE', W / 2, trunkBusY - 12);
+
+        // 4 Peripheral Slaves (UART, SPI, I2C, GPIO/Timer)
+        const slaves = [
+          { name: 'UART', addr: '0x4000_0000', desc: 'Serial TX/RX', sel: 'PSEL0' },
+          { name: 'SPI', addr: '0x4000_1000', desc: 'Flash Master', sel: 'PSEL1' },
+          { name: 'I2C', addr: '0x4000_2000', desc: 'Sensor Bus', sel: 'PSEL2' },
+          { name: 'TIMER', addr: '0x4000_3000', desc: 'PWM & IRQ', sel: 'PSEL3' }
+        ];
+
+        // Fast 2x cycle selecting each slave sequentially every 1.8s
+        const activeSlave = Math.floor(localT / 1.8) % 4;
+        const cycleFrac = (localT % 1.8) / 1.8;
+
+        const cardW = 132;
+        const cardGap = 16;
+        const startX = (W - (cardW * 4 + cardGap * 3)) / 2;
+        const slaveY = 696;
+        const slaveH = 212;
+
+        for (let i = 0; i < 4; i++) {
+          const sx = startX + i * (cardW + cardGap);
+          const midX = sx + cardW / 2;
+          const isSel = i === activeSlave;
+
+          // Vertical tap line from APB trunk to Slave
+          ctx.strokeStyle = isSel ? PAL.teal : PAL.borderStrong;
+          ctx.lineWidth = isSel ? 3.2 : 1.8;
+          ctx.beginPath();
+          ctx.moveTo(midX, trunkBusY);
+          ctx.lineTo(midX, slaveY);
+          ctx.stroke();
+
+          // Slave Card
+          drawCard(sx, slaveY, cardW, slaveH, {
+            fill: isSel ? PAL.surface : PAL.surfaceWarm,
+            stroke: isSel ? PAL.teal : PAL.border,
+            strokeW: isSel ? 2.4 : 1.5,
+            radius: 12
+          });
+
+          // PSELx Indicator Pill
+          ctx.fillStyle = isSel ? PAL.teal : PAL.border;
+          ctx.beginPath();
+          ctx.roundRect(sx + 16, slaveY + 14, cardW - 32, 22, 5);
+          ctx.fill();
+
+          ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = isSel ? PAL.surface : PAL.inkSoft;
+          ctx.textAlign = 'center';
+          ctx.fillText(`${slaves[i].sel}=${isSel ? '1' : '0'}`, midX, slaveY + 25);
+
+          // Slave Title
+          ctx.font = '800 22px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillStyle = PAL.ink;
+          ctx.fillText(slaves[i].name, midX, slaveY + 68);
+
+          // Memory Map Base Address
+          ctx.font = '600 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = isSel ? PAL.teal : PAL.inkSoft;
+          ctx.fillText(slaves[i].addr, midX, slaveY + 102);
+
+          // Role Description
+          ctx.font = '500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillStyle = PAL.inkSoft;
+          ctx.fillText(slaves[i].desc, midX, slaveY + 132);
+
+          // Register activity bar at bottom of card
+          ctx.fillStyle = isSel ? PAL.tealLight : 'rgba(0,0,0,0.04)';
+          ctx.beginPath();
+          ctx.roundRect(sx + 14, slaveY + 158, cardW - 28, 34, 6);
+          ctx.fill();
+
+          ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = isSel ? PAL.teal : PAL.muted;
+          ctx.fillText(isSel ? 'ACTIVE' : 'IDLE', midX, slaveY + 175);
+        }
+
+        // Live animated packet traveling from CPU -> Bridge -> Trunk -> Selected Slave
+        const targetMidX = startX + activeSlave * (cardW + cardGap) + cardW / 2;
+        const packetPath = [
+          { x: W / 2, y: 350 },
+          { x: W / 2, y: 418 },
+          { x: W / 2, y: trunkBusY },
+          { x: targetMidX, y: trunkBusY },
+          { x: targetMidX, y: slaveY }
+        ];
+        drawSignalPacket(packetPath, cycleFrac, PAL.claude, `SEL ${slaves[activeSlave].name}`);
+
+        // Bottom Key Takeaway Strip (Claude Code CLI Output Style)
+        drawCard(64, 956, W - 128, 174, {
+          fill: PAL.ink,
+          stroke: PAL.ink,
+          radius: 14
+        });
+        ctx.textAlign = 'left';
+        ctx.font = '700 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.claude;
+        ctx.fillText('$ apb-spec --summary', 92, 988);
+
+        ctx.font = '500 15.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.surface;
+        ctx.fillText('✓ Single Master (APB Bridge) → Multiple Slaves', 92, 1024);
+        ctx.fillText('✓ Non-pipelined, simple 2-cycle minimum transfer', 92, 1054);
+        ctx.fillText('✓ Zero clock gating needed when PSELx = 0', 92, 1084);
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SCENE 2 (10s - 20s): APB SIGNAL LINES & 3-STATE FSM (IDLE → SETUP → ACCESS)
+      // =========================================================================
+      function renderScene2(t, localT, dur) {
+        drawSceneHeader(
+          t,
+          localT,
+          dur,
+          '02 / 06 · FSM & SIGNALS',
+          'APB Control & FSM',
+          '> 3-state machine: IDLE → SETUP → ACCESS'
+        );
+
+        // 2x fast FSM state cycle (0.9s per state -> 2.7s per full cycle)
+        const stateCycle = Math.floor(localT / 0.9) % 3; // 0: IDLE, 1: SETUP, 2: ACCESS
+        const stateFrac = (localT % 0.9) / 0.9;
+
+        const states = [
+          {
+            name: 'IDLE',
+            psel: '0',
+            penable: '0',
+            color: PAL.muted,
+            bg: PAL.surfaceWarm,
+            desc: 'Default low-power state. No transfer active.'
+          },
+          {
+            name: 'SETUP',
+            psel: '1',
+            penable: '0',
+            color: PAL.indigo,
+            bg: PAL.indigoLight,
+            desc: 'PSELx asserted for 1 PCLK. Address & Write latched.'
+          },
+          {
+            name: 'ACCESS',
+            psel: '1',
+            penable: '1',
+            color: PAL.teal,
+            bg: PAL.tealLight,
+            desc: 'PENABLE asserted. Data sampled when PREADY = 1.'
+          }
+        ];
+
+        // 1. Interactive 3-Node FSM Diagram (y: 230 - 520)
+        const nodePositions = [
+          { x: 170, y: 310 }, // IDLE
+          { x: 550, y: 310 }, // SETUP
+          { x: 360, y: 472 }  // ACCESS
+        ];
+
+        // Curved Transition Arrows between FSM States
+        ctx.save();
+        const drawArcArrow = (x1, y1, x2, y2, cx, cy, active, color, label) => {
+          ctx.strokeStyle = active ? color : PAL.border;
+          ctx.lineWidth = active ? 3.2 : 2.0;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.quadraticCurveTo(cx, cy, x2, y2);
+          ctx.stroke();
+
+          // Arrowhead
+          const ang = Math.atan2(y2 - cy, x2 - cx);
+          ctx.fillStyle = active ? color : PAL.border;
+          ctx.beginPath();
+          ctx.moveTo(x2, y2);
+          ctx.lineTo(x2 - Math.cos(ang - 0.35) * 11, y2 - Math.sin(ang - 0.35) * 11);
+          ctx.lineTo(x2 - Math.cos(ang + 0.35) * 11, y2 - Math.sin(ang + 0.35) * 11);
+          ctx.closePath();
+          ctx.fill();
+
+          if (label) {
+            ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+            ctx.fillStyle = active ? color : PAL.inkSoft;
+            ctx.textAlign = 'center';
+            ctx.fillText(label, cx, cy - 8);
+          }
+        };
+
+        // IDLE -> SETUP
+        drawArcArrow(248, 286, 472, 286, 360, 244, stateCycle === 0, PAL.indigo, 'Transfer Req');
+        // SETUP -> ACCESS
+        drawArcArrow(540, 358, 434, 448, 522, 424, stateCycle === 1, PAL.teal, 'Next PCLK');
+        // ACCESS -> IDLE
+        drawArcArrow(286, 448, 180, 358, 198, 424, stateCycle === 2, PAL.claude, 'PREADY=1');
+
+        // Draw the 3 State Nodes
+        for (let i = 0; i < 3; i++) {
+          const st = states[i];
+          const pos = nodePositions[i];
+          const isCur = i === stateCycle;
+          const pulse = isCur ? 1 + Math.sin(stateFrac * Math.PI) * 0.06 : 1;
+
+          ctx.save();
+          ctx.translate(pos.x, pos.y);
+          ctx.scale(pulse, pulse);
+
+          // Outer glow ring if active
+          if (isCur) {
+            ctx.fillStyle = st.bg;
+            ctx.beginPath();
+            ctx.roundRect(-86, -48, 172, 96, 20);
+            ctx.fill();
+          }
+
+          ctx.fillStyle = isCur ? st.color : PAL.surface;
+          ctx.strokeStyle = isCur ? st.color : PAL.borderStrong;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.roundRect(-78, -40, 156, 80, 16);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = '800 22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = isCur ? PAL.surface : PAL.ink;
+          ctx.fillText(st.name, 0, -10);
+
+          ctx.font = '600 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = isCur ? 'rgba(255,255,255,0.9)' : PAL.inkSoft;
+          ctx.fillText(`PSEL=${st.psel} · PEN=${st.penable}`, 0, 16);
+
+          ctx.restore();
+        }
+        ctx.restore();
+
+        // Active State Explanation Banner (y: 552)
+        const curState = states[stateCycle];
+        drawCard(64, 554, W - 128, 76, {
+          fill: PAL.surface,
+          stroke: curState.color,
+          strokeW: 2.0,
+          accent: curState.color
+        });
+        ctx.textAlign = 'left';
+        ctx.font = '700 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = curState.color;
+        ctx.fillText(`STATE: ${curState.name}`, 92, 578);
+        ctx.font = '500 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = PAL.ink;
+        ctx.fillText(curState.desc, 92, 606);
+
+        // 2. Complete APB Signal Table (y: 656 - 1170)
+        const signals = [
+          { name: 'PCLK', dir: 'M → S', width: '1-bit', role: 'Rising-edge system bus clock' },
+          { name: 'PRESETn', dir: 'M → S', width: '1-bit', role: 'Active-LOW asynchronous reset' },
+          { name: 'PADDR', dir: 'M → S', width: '32-bit', role: 'Byte address of peripheral register' },
+          { name: 'PSELx', dir: 'M → S', width: '1-bit', role: 'Selects target slave x (1-hot decode)' },
+          { name: 'PENABLE', dir: 'M → S', width: '1-bit', role: 'Indicates 2nd+ cycle (ACCESS phase)' },
+          { name: 'PWRITE', dir: 'M → S', width: '1-bit', role: '1 = Write to slave, 0 = Read from slave' },
+          { name: 'PWDATA', dir: 'M → S', width: '32-bit', role: 'Write data bus driven by Master' },
+          { name: 'PRDATA', dir: 'S → M', width: '32-bit', role: 'Read data bus driven by Slave' },
+          { name: 'PREADY', dir: 'S → M', width: '1-bit', role: 'Slave handshake (0 inserts wait states)' }
+        ];
+
+        const rowH = 52;
+        const startSigY = 656;
+        const highlightSig = Math.floor(localT * 2.2) % signals.length;
+
+        for (let i = 0; i < signals.length; i++) {
+          const sig = signals[i];
+          const ry = startSigY + i * (rowH + 6);
+          const isHi = i === highlightSig;
+          const isSlaveDrive = sig.dir.startsWith('S');
+
+          drawCard(64, ry, W - 128, rowH, {
+            fill: isHi ? PAL.surfaceWarm : PAL.surface,
+            stroke: isHi ? PAL.claude : PAL.border,
+            strokeW: isHi ? 2.0 : 1.2,
+            radius: 9,
+            shadow: false
+          });
+
+          ctx.textBaseline = 'middle';
+          ctx.textAlign = 'left';
+          ctx.font = '800 15.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = isHi ? PAL.claude : PAL.ink;
+          ctx.fillText(sig.name, 84, ry + rowH / 2);
+
+          // Direction Badge
+          ctx.fillStyle = isSlaveDrive ? PAL.tealLight : PAL.indigoLight;
+          ctx.beginPath();
+          ctx.roundRect(184, ry + 13, 66, 26, 5);
+          ctx.fill();
+
+          ctx.textAlign = 'center';
+          ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = isSlaveDrive ? PAL.teal : PAL.indigo;
+          ctx.fillText(sig.dir, 217, ry + rowH / 2);
+
+          // Role description
+          ctx.textAlign = 'left';
+          ctx.font = '500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillStyle = PAL.inkSoft;
+          ctx.fillText(sig.role, 266, ry + rowH / 2);
+        }
+      }
+
+      // =========================================================================
+      // SCENE 3 (20s - 31s): LIVE WRITE TRANSFER EXAMPLE (ZERO WAIT STATES)
+      // =========================================================================
+      function renderScene3(t, localT, dur) {
+        drawSceneHeader(
+          t,
+          localT,
+          dur,
+          '03 / 06 · WRITE EXAMPLE',
+          'APB Write Transfer',
+          '> Master writes 0x0000_00A5 → UART_CTRL (0x4000_0004)'
+        );
+
+        // 2x fast 2.4-second looping cycle:
+        // [0.0 - 0.8s]: T1 SETUP Phase
+        // [0.8 - 1.6s]: T2 ACCESS Phase
+        // [1.6 - 2.4s]: Register Latched & Idle Hold
+        const cycleT = localT % 2.4;
+        const phaseIdx = cycleT < 0.8 ? 0 : cycleT < 1.6 ? 1 : 2;
+        const phaseProg = (cycleT % 0.8) / 0.8;
+
+        // 1. Live Master → Slave Register Transaction Stage (y: 224 - 472)
+        // Left: APB Bridge (Master)
+        drawCard(64, 226, 250, 216, {
+          fill: PAL.surface,
+          stroke: phaseIdx < 2 ? PAL.claude : PAL.border,
+          strokeW: 2.2,
+          accent: PAL.claude
+        });
+        ctx.textAlign = 'left';
+        ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.claude;
+        ctx.fillText('MASTER // APB BRIDGE', 88, 252);
+
+        ctx.font = '700 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.ink;
+        ctx.fillText('PADDR : 0x4000_0004', 88, 288);
+        ctx.fillText('PWDATA: 0x0000_00A5', 88, 316);
+        ctx.fillStyle = phaseIdx < 2 ? PAL.indigo : PAL.muted;
+        ctx.fillText(`PWRITE: ${phaseIdx < 2 ? '1 (WRITE)' : '0'}`, 88, 344);
+        ctx.fillStyle = phaseIdx < 2 ? PAL.claude : PAL.muted;
+        ctx.fillText(`PSEL0 : ${phaseIdx < 2 ? '1' : '0'}`, 88, 372);
+        ctx.fillStyle = phaseIdx === 1 ? PAL.teal : PAL.muted;
+        ctx.fillText(`PENABLE: ${phaseIdx === 1 ? '1' : '0'}`, 88, 400);
+
+        // Right: UART Slave Register Bank
+        const latched = phaseIdx === 2 || (phaseIdx === 1 && phaseProg > 0.65);
+        drawCard(W - 314, 226, 250, 216, {
+          fill: latched ? PAL.tealLight : PAL.surface,
+          stroke: latched ? PAL.teal : PAL.border,
+          strokeW: 2.2,
+          accent: PAL.teal
+        });
+        ctx.textAlign = 'left';
+        ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.teal;
+        ctx.fillText('SLAVE 0 // UART_CTRL', W - 290, 252);
+
+        ctx.font = '600 13.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.inkSoft;
+        ctx.fillText('Target Reg [0x04]:', W - 290, 286);
+
+        // Register Flip-Flop Box
+        ctx.fillStyle = PAL.surface;
+        ctx.strokeStyle = latched ? PAL.teal : PAL.borderStrong;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(W - 290, 304, 202, 54, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.font = '800 19px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = latched ? PAL.teal : PAL.muted;
+        ctx.fillText(latched ? '0x0000_00A5' : '0x0000_0000', W - 189, 331);
+
+        ctx.textAlign = 'left';
+        ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.teal;
+        ctx.fillText('PREADY: 1 (0-WAIT)', W - 290, 382);
+        ctx.fillStyle = latched ? PAL.ink : PAL.inkSoft;
+        ctx.fillText(latched ? '✓ Sampled at T2 ↑' : 'Waiting for PENABLE', W - 290, 406);
+
+        // Connecting Bus Lines + Animated Packet
+        const busY = 334;
+        ctx.strokeStyle = phaseIdx < 2 ? PAL.claude : PAL.border;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(314, busY);
+        ctx.lineTo(W - 314, busY);
+        ctx.stroke();
+
+        if (phaseIdx < 2) {
+          const overallP = (phaseIdx + phaseProg) / 2;
+          drawSignalPacket(
+            [{ x: 314, y: busY }, { x: W - 314, y: busY }],
+            overallP,
+            PAL.claude,
+            '0xA5'
+          );
+        }
+
+        // 2. Live Synchronized Digital Timing Waveform Diagram (y: 474 - 1150)
+        drawCard(64, 474, W - 128, 676, {
+          fill: PAL.surface,
+          stroke: PAL.border,
+          strokeW: 1.8
+        });
+
+        // Header inside waveform card
+        ctx.textAlign = 'left';
+        ctx.font = '700 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.ink;
+        ctx.fillText('TIMING DIAGRAM // NO WAIT STATES (2 CYCLES)', 90, 504);
+
+        const waveLeft = 198;
+        const waveRight = W - 92;
+        const waveW = waveRight - waveLeft;
+        // 4 Clock Cycles across waveW: T0 (IDLE), T1 (SETUP), T2 (ACCESS), T3 (IDLE)
+        const colW = waveW / 4;
+
+        // Vertical clock edge dashed guides
+        for (let c = 0; c <= 4; c++) {
+          const x = waveLeft + c * colW;
+          ctx.strokeStyle = 'rgba(24, 24, 27, 0.14)';
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(x, 524);
+          ctx.lineTo(x, 1110);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          if (c < 4) {
+            ctx.textAlign = 'center';
+            ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+            const labels = ['T0: IDLE', 'T1: SETUP', 'T2: ACCESS', 'T3: IDLE'];
+            ctx.fillStyle =
+              (c === 1 && phaseIdx === 0) || (c === 2 && phaseIdx === 1)
+                ? PAL.claude
+                : PAL.inkSoft;
+            ctx.fillText(labels[c], x + colW / 2, 534);
+          }
+        }
+
+        // Helper to draw crisp digital logic waveforms
+        const drawDigitalRow = (rowIdx, name, color, levels) => {
+          const baseY = 592 + rowIdx * 74;
+          const highY = baseY - 22;
+          const lowY = baseY + 14;
+
+          ctx.textAlign = 'left';
+          ctx.font = '700 14.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = color;
+          ctx.fillText(name, 88, baseY - 4);
+
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          for (let c = 0; c < 4; c++) {
+            const x0 = waveLeft + c * colW;
+            const x1 = x0 + colW;
+            const y = levels[c] ? highY : lowY;
+            if (c === 0) {
+              ctx.moveTo(x0, y);
+            } else {
+              const prevY = levels[c - 1] ? highY : lowY;
+              if (prevY !== y) ctx.lineTo(x0, y);
+            }
+            ctx.lineTo(x1, y);
+          }
+          ctx.stroke();
+        };
+
+        // Row 0: PCLK (4 Square Clock Pulses)
+        {
+          const baseY = 592;
+          const highY = baseY - 22;
+          const lowY = baseY + 14;
+          ctx.textAlign = 'left';
+          ctx.font = '700 14.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = PAL.ink;
+          ctx.fillText('PCLK', 88, baseY - 4);
+
+          ctx.strokeStyle = PAL.ink;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          for (let c = 0; c < 4; c++) {
+            const x0 = waveLeft + c * colW;
+            const xm = x0 + colW * 0.5;
+            const x1 = x0 + colW;
+            if (c === 0) ctx.moveTo(x0, lowY);
+            ctx.lineTo(x0, highY);
+            ctx.lineTo(xm, highY);
+            ctx.lineTo(xm, lowY);
+            ctx.lineTo(x1, lowY);
+          }
+          ctx.stroke();
+        }
+
+        // Helper for Bus Data Envelope (Hexagon valid window during T1 & T2)
+        const drawBusEnvelope = (rowIdx, name, color, validText) => {
+          const baseY = 592 + rowIdx * 74;
+          const topY = baseY - 20;
+          const botY = baseY + 12;
+          const midY = (topY + botY) / 2;
+
+          ctx.textAlign = 'left';
+          ctx.font = '700 14.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = color;
+          ctx.fillText(name, 88, midY);
+
+          const x1 = waveLeft + colW;
+          const x3 = waveLeft + colW * 3;
+          const bev = 8;
+
+          // Inactive line T0 & T3
+          ctx.strokeStyle = PAL.muted;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(waveLeft, midY);
+          ctx.lineTo(x1, midY);
+          ctx.moveTo(x3, midY);
+          ctx.lineTo(waveRight, midY);
+          ctx.stroke();
+
+          // Valid Bus Hexagon across T1 & T2
+          ctx.fillStyle = color === PAL.indigo ? PAL.indigoLight : PAL.claudeLight;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(x1, midY);
+          ctx.lineTo(x1 + bev, topY);
+          ctx.lineTo(x3 - bev, topY);
+          ctx.lineTo(x3, midY);
+          ctx.lineTo(x3 - bev, botY);
+          ctx.lineTo(x1 + bev, botY);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.textAlign = 'center';
+          ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = PAL.ink;
+          ctx.fillText(validText, (x1 + x3) / 2, midY + 1);
+        };
+
+        drawBusEnvelope(1, 'PADDR', PAL.indigo, '0x4000_0004');
+        drawDigitalRow(2, 'PWRITE', PAL.indigo, [0, 1, 1, 0]);
+        drawDigitalRow(3, 'PSEL0', PAL.claude, [0, 1, 1, 0]);
+        drawDigitalRow(4, 'PENABLE', PAL.teal, [0, 0, 1, 0]);
+        drawBusEnvelope(5, 'PWDATA', PAL.claude, '0x0000_00A5');
+        drawDigitalRow(6, 'PREADY', PAL.teal, [1, 1, 1, 1]);
+
+        // Vertical Scanning Time Cursor synchronized with live animation
+        const cursorNorm = clamp(cycleT / 2.4, 0, 1);
+        const cursorX = waveLeft + cursorNorm * waveW;
+        ctx.strokeStyle = PAL.claude;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(cursorX, 546);
+        ctx.lineTo(cursorX, 1106);
+        ctx.stroke();
+
+        // Sample point callout at T3 rising edge (end of T2 ACCESS)
+        const sampleX = waveLeft + colW * 3;
+        ctx.fillStyle = PAL.teal;
+        ctx.beginPath();
+        ctx.arc(sampleX, 570, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.textAlign = 'center';
+        ctx.font = '700 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.teal;
+        ctx.fillText('DATA LATCHED ↑', sampleX, 1126);
+      }
+
+      // =========================================================================
+      // SCENE 4 (31s - 41s): LIVE READ TRANSFER EXAMPLE (PRDATA RETURN)
+      // =========================================================================
+      function renderScene4(t, localT, dur) {
+        drawSceneHeader(
+          t,
+          localT,
+          dur,
+          '04 / 06 · READ EXAMPLE',
+          'APB Read Transfer',
+          '> Master reads 0x0000_003C ← SPI_STAT (0x4000_1008)'
+        );
+
+        const cycleT = localT % 2.4;
+        const phaseIdx = cycleT < 0.8 ? 0 : cycleT < 1.6 ? 1 : 2;
+        const phaseProg = (cycleT % 0.8) / 0.8;
+
+        // 1. Live Slave → Master Read Transaction Stage (y: 226 - 442)
+        const received = phaseIdx === 2 || (phaseIdx === 1 && phaseProg > 0.72);
+
+        // Left: APB Bridge (Master receiving PRDATA)
+        drawCard(64, 226, 250, 216, {
+          fill: received ? PAL.indigoLight : PAL.surface,
+          stroke: received ? PAL.indigo : PAL.border,
+          strokeW: 2.2,
+          accent: PAL.indigo
+        });
+        ctx.textAlign = 'left';
+        ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.indigo;
+        ctx.fillText('MASTER // APB BRIDGE', 88, 252);
+
+        ctx.font = '700 14.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.ink;
+        ctx.fillText('PADDR : 0x4000_1008', 88, 286);
+        ctx.fillStyle = PAL.teal;
+        ctx.fillText('PWRITE: 0 (READ)', 88, 312);
+
+        // Master Read Buffer Box
+        ctx.fillStyle = PAL.surface;
+        ctx.strokeStyle = received ? PAL.indigo : PAL.borderStrong;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(88, 330, 202, 50, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.font = '800 18.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = received ? PAL.indigo : PAL.muted;
+        ctx.fillText(received ? '0x0000_003C' : '--------', 189, 355);
+
+        ctx.textAlign = 'left';
+        ctx.font = '700 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = received ? PAL.indigo : PAL.inkSoft;
+        ctx.fillText(received ? '✓ Captured on T3 ↑' : 'Sampling PRDATA...', 88, 404);
+
+        // Right: SPI Slave Driving PRDATA
+        const driving = phaseIdx === 1;
+        drawCard(W - 314, 226, 250, 216, {
+          fill: driving ? PAL.tealLight : PAL.surface,
+          stroke: driving ? PAL.teal : PAL.border,
+          strokeW: 2.2,
+          accent: PAL.teal
+        });
+        ctx.textAlign = 'left';
+        ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.teal;
+        ctx.fillText('SLAVE 1 // SPI_STAT', W - 290, 252);
+
+        ctx.font = '700 14.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.ink;
+        ctx.fillText('Status Reg [0x08]:', W - 290, 286);
+        ctx.fillStyle = PAL.teal;
+        ctx.fillText('Value = 0x0000_003C', W - 290, 314);
+        ctx.fillStyle = phaseIdx < 2 ? PAL.claude : PAL.muted;
+        ctx.fillText(`PSEL1  : ${phaseIdx < 2 ? '1' : '0'}`, W - 290, 344);
+        ctx.fillStyle = driving ? PAL.teal : PAL.muted;
+        ctx.fillText(`PENABLE: ${driving ? '1 (DRIVE)' : '0'}`, W - 290, 372);
+        ctx.fillStyle = PAL.inkSoft;
+        ctx.fillText('PRDATA → Master Bus', W - 290, 404);
+
+        // Bidirectional Bus: Address goes Right in T1, PRDATA returns Left in T2!
+        const busY = 334;
+        ctx.strokeStyle = driving ? PAL.teal : PAL.indigo;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(314, busY);
+        ctx.lineTo(W - 314, busY);
+        ctx.stroke();
+
+        if (phaseIdx === 0) {
+          drawSignalPacket(
+            [{ x: 314, y: busY }, { x: W - 314, y: busY }],
+            phaseProg,
+            PAL.indigo,
+            'ADDR 0x08 →'
+          );
+        } else if (phaseIdx === 1) {
+          drawSignalPacket(
+            [{ x: W - 314, y: busY }, { x: 314, y: busY }],
+            phaseProg,
+            PAL.teal,
+            '← 0x3C'
+          );
+        }
+
+        // 2. Read Timing Waveform Diagram (y: 474 - 1150)
+        drawCard(64, 474, W - 128, 676, {
+          fill: PAL.surface,
+          stroke: PAL.border,
+          strokeW: 1.8
+        });
+
+        ctx.textAlign = 'left';
+        ctx.font = '700 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.ink;
+        ctx.fillText('READ TIMING // SLAVE DRIVES PRDATA IN ACCESS', 90, 504);
+
+        const waveLeft = 198;
+        const waveRight = W - 92;
+        const waveW = waveRight - waveLeft;
+        const colW = waveW / 4;
+
+        for (let c = 0; c <= 4; c++) {
+          const x = waveLeft + c * colW;
+          ctx.strokeStyle = 'rgba(24, 24, 27, 0.14)';
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(x, 524);
+          ctx.lineTo(x, 1110);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          if (c < 4) {
+            ctx.textAlign = 'center';
+            ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+            const labels = ['T0: IDLE', 'T1: SETUP', 'T2: ACCESS', 'T3: IDLE'];
+            ctx.fillStyle =
+              (c === 1 && phaseIdx === 0) || (c === 2 && phaseIdx === 1)
+                ? PAL.teal
+                : PAL.inkSoft;
+            ctx.fillText(labels[c], x + colW / 2, 534);
+          }
+        }
+
+        // PCLK
+        {
+          const baseY = 592;
+          const highY = baseY - 22;
+          const lowY = baseY + 14;
+          ctx.textAlign = 'left';
+          ctx.font = '700 14.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = PAL.ink;
+          ctx.fillText('PCLK', 88, baseY - 4);
+          ctx.strokeStyle = PAL.ink;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          for (let c = 0; c < 4; c++) {
+            const x0 = waveLeft + c * colW;
+            const xm = x0 + colW * 0.5;
+            const x1 = x0 + colW;
+            if (c === 0) ctx.moveTo(x0, lowY);
+            ctx.lineTo(x0, highY);
+            ctx.lineTo(xm, highY);
+            ctx.lineTo(xm, lowY);
+            ctx.lineTo(x1, lowY);
+          }
+          ctx.stroke();
+        }
+
+        const drawDigitalRow = (rowIdx, name, color, levels) => {
+          const baseY = 592 + rowIdx * 74;
+          const highY = baseY - 22;
+          const lowY = baseY + 14;
+          ctx.textAlign = 'left';
+          ctx.font = '700 14.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = color;
+          ctx.fillText(name, 88, baseY - 4);
+
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          for (let c = 0; c < 4; c++) {
+            const x0 = waveLeft + c * colW;
+            const x1 = x0 + colW;
+            const y = levels[c] ? highY : lowY;
+            if (c === 0) ctx.moveTo(x0, y);
+            else {
+              const prevY = levels[c - 1] ? highY : lowY;
+              if (prevY !== y) ctx.lineTo(x0, y);
+            }
+            ctx.lineTo(x1, y);
+          }
+          ctx.stroke();
+        };
+
+        const drawBusRange = (rowIdx, name, color, startCol, endCol, validText) => {
+          const baseY = 592 + rowIdx * 74;
+          const topY = baseY - 20;
+          const botY = baseY + 12;
+          const midY = (topY + botY) / 2;
+
+          ctx.textAlign = 'left';
+          ctx.font = '700 14.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = color;
+          ctx.fillText(name, 88, midY);
+
+          const x1 = waveLeft + colW * startCol;
+          const x2 = waveLeft + colW * endCol;
+          const bev = 8;
+
+          ctx.strokeStyle = PAL.muted;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(waveLeft, midY);
+          ctx.lineTo(x1, midY);
+          ctx.moveTo(x2, midY);
+          ctx.lineTo(waveRight, midY);
+          ctx.stroke();
+
+          ctx.fillStyle = color === PAL.teal ? PAL.tealLight : PAL.indigoLight;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(x1, midY);
+          ctx.lineTo(x1 + bev, topY);
+          ctx.lineTo(x2 - bev, topY);
+          ctx.lineTo(x2, midY);
+          ctx.lineTo(x2 - bev, botY);
+          ctx.lineTo(x1 + bev, botY);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.textAlign = 'center';
+          ctx.font = '700 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = PAL.ink;
+          ctx.fillText(validText, (x1 + x2) / 2, midY + 1);
+        };
+
+        drawBusRange(1, 'PADDR', PAL.indigo, 1, 3, '0x4000_1008');
+        drawDigitalRow(2, 'PWRITE', PAL.teal, [0, 0, 0, 0]);
+        drawDigitalRow(3, 'PSEL1', PAL.claude, [0, 1, 1, 0]);
+        drawDigitalRow(4, 'PENABLE', PAL.teal, [0, 0, 1, 0]);
+        // PRDATA driven by Slave exclusively during T2 ACCESS cycle!
+        drawBusRange(5, 'PRDATA', PAL.teal, 2, 3, '0x0000_003C');
+        drawDigitalRow(6, 'PREADY', PAL.teal, [1, 1, 1, 1]);
+
+        const cursorX = waveLeft + (cycleT / 2.4) * waveW;
+        ctx.strokeStyle = PAL.teal;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(cursorX, 546);
+        ctx.lineTo(cursorX, 1106);
+        ctx.stroke();
+
+        const sampleX = waveLeft + colW * 3;
+        ctx.fillStyle = PAL.indigo;
+        ctx.beginPath();
+        ctx.arc(sampleX, 570, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.textAlign = 'center';
+        ctx.font = '700 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.indigo;
+        ctx.fillText('MASTER SAMPLES PRDATA ↑', sampleX - 24, 1126);
+      }
+
+      // =========================================================================
+      // SCENE 5 (41s - 51s): SLAVE WAIT STATES (PREADY = 0 EXTENDING ACCESS)
+      // =========================================================================
+      function renderScene5(t, localT, dur) {
+        drawSceneHeader(
+          t,
+          localT,
+          dur,
+          '05 / 06 · WAIT STATES',
+          'Slave Flow Control',
+          '> Slow peripheral pulls PREADY = 0 to extend ACCESS'
+        );
+
+        // 5-cycle loop (T0 IDLE, T1 SETUP, T2 ACCESS WAIT, T3 ACCESS WAIT, T4 ACCESS DONE)
+        const cycleT = localT % 3.0;
+        const stepIdx = Math.min(4, Math.floor(cycleT / 0.6));
+
+        const isWaiting = stepIdx === 2 || stepIdx === 3;
+        const isDone = stepIdx === 4;
+
+        // 1. Live Handshake Status Banner (y: 224 - 386)
+        drawCard(64, 224, W - 128, 162, {
+          fill: isWaiting ? PAL.amberLight : isDone ? PAL.tealLight : PAL.surface,
+          stroke: isWaiting ? PAL.amber : isDone ? PAL.teal : PAL.borderStrong,
+          strokeW: 2.2,
+          accent: isWaiting ? PAL.amber : PAL.teal
+        });
+
+        ctx.textAlign = 'left';
+        ctx.font = '700 13.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = isWaiting ? PAL.amber : PAL.teal;
+        ctx.fillText(
+          isWaiting
+            ? 'HANDSHAKE PAUSED // SLAVE BUSY (PREADY = 0)'
+            : isDone
+            ? 'HANDSHAKE COMPLETE // PREADY = 1'
+            : 'SETUP PHASE // PREPARING TRANSFER',
+          92,
+          254
+        );
+
+        ctx.font = '800 23px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = PAL.ink;
+        ctx.fillText(
+          isWaiting
+            ? 'Master holds PADDR, PSEL, PENABLE steady'
+            : isDone
+            ? 'Transfer completes on rising edge of T5'
+            : 'I2C Sensor Slave requires 2 extra clock cycles',
+          92,
+          292
+        );
+
+        // 5 Cycle Progress Pills inside Card
+        const pillNames = ['T0 IDLE', 'T1 SETUP', 'T2 WAIT', 'T3 WAIT', 'T4 DONE'];
+        const pW = (W - 184 - 32) / 5;
+        for (let p = 0; p < 5; p++) {
+          const px = 92 + p * (pW + 8);
+          const active = p === stepIdx;
+          const col = p === 2 || p === 3 ? PAL.amber : p === 4 ? PAL.teal : PAL.indigo;
+
+          ctx.fillStyle = active ? col : PAL.surface;
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.roundRect(px, 326, pW, 38, 8);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.textAlign = 'center';
+          ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = active ? PAL.surface : PAL.ink;
+          ctx.fillText(pillNames[p], px + pW / 2, 345);
+        }
+
+        // 2. 5-Cycle Extended Waveform Diagram (y: 418 - 1150)
+        drawCard(64, 418, W - 128, 732, {
+          fill: PAL.surface,
+          stroke: PAL.border,
+          strokeW: 1.8
+        });
+
+        ctx.textAlign = 'left';
+        ctx.font = '700 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.ink;
+        ctx.fillText('EXTENDED ACCESS WAVEFORM (2 WAIT STATES)', 90, 448);
+
+        const waveLeft = 194;
+        const waveRight = W - 90;
+        const waveW = waveRight - waveLeft;
+        const colW = waveW / 5;
+
+        // Shaded Amber Wait-State Region across T2 & T3
+        ctx.fillStyle = 'rgba(217, 119, 6, 0.08)';
+        ctx.fillRect(waveLeft + colW * 2, 470, colW * 2, 635);
+
+        for (let c = 0; c <= 5; c++) {
+          const x = waveLeft + c * colW;
+          ctx.strokeStyle = 'rgba(24, 24, 27, 0.14)';
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(x, 470);
+          ctx.lineTo(x, 1105);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          if (c < 5) {
+            ctx.textAlign = 'center';
+            ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+            const labels = ['T0', 'T1: SETUP', 'T2: WAIT', 'T3: WAIT', 'T4: DONE'];
+            ctx.fillStyle = c === stepIdx ? PAL.claude : PAL.inkSoft;
+            ctx.fillText(labels[c], x + colW / 2, 482);
+          }
+        }
+
+        // PCLK (5 cycles)
+        {
+          const baseY = 540;
+          const highY = baseY - 22;
+          const lowY = baseY + 14;
+          ctx.textAlign = 'left';
+          ctx.font = '700 14.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = PAL.ink;
+          ctx.fillText('PCLK', 88, baseY - 4);
+          ctx.strokeStyle = PAL.ink;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          for (let c = 0; c < 5; c++) {
+            const x0 = waveLeft + c * colW;
+            const xm = x0 + colW * 0.5;
+            const x1 = x0 + colW;
+            if (c === 0) ctx.moveTo(x0, lowY);
+            ctx.lineTo(x0, highY);
+            ctx.lineTo(xm, highY);
+            ctx.lineTo(xm, lowY);
+            ctx.lineTo(x1, lowY);
+          }
+          ctx.stroke();
+        }
+
+        const draw5Row = (rowIdx, name, color, levels) => {
+          const baseY = 540 + rowIdx * 82;
+          const highY = baseY - 22;
+          const lowY = baseY + 14;
+          ctx.textAlign = 'left';
+          ctx.font = '700 14.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = color;
+          ctx.fillText(name, 88, baseY - 4);
+
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          for (let c = 0; c < 5; c++) {
+            const x0 = waveLeft + c * colW;
+            const x1 = x0 + colW;
+            const y = levels[c] ? highY : lowY;
+            if (c === 0) ctx.moveTo(x0, y);
+            else {
+              const prevY = levels[c - 1] ? highY : lowY;
+              if (prevY !== y) ctx.lineTo(x0, y);
+            }
+            ctx.lineTo(x1, y);
+          }
+          ctx.stroke();
+        };
+
+        // PADDR held constant across T1, T2, T3, T4!
+        {
+          const baseY = 540 + 1 * 82;
+          const topY = baseY - 20;
+          const botY = baseY + 12;
+          const midY = (topY + botY) / 2;
+          ctx.textAlign = 'left';
+          ctx.font = '700 14.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = PAL.indigo;
+          ctx.fillText('PADDR', 88, midY);
+
+          const x1 = waveLeft + colW;
+          const x5 = waveRight;
+          ctx.fillStyle = PAL.indigoLight;
+          ctx.strokeStyle = PAL.indigo;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(waveLeft, midY);
+          ctx.lineTo(x1, midY);
+          ctx.lineTo(x1 + 8, topY);
+          ctx.lineTo(x5 - 8, topY);
+          ctx.lineTo(x5, midY);
+          ctx.lineTo(x5 - 8, botY);
+          ctx.lineTo(x1 + 8, botY);
+          ctx.lineTo(x1, midY);
+          ctx.stroke();
+
+          ctx.textAlign = 'center';
+          ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = PAL.ink;
+          ctx.fillText('0x4000_2000 (HELD STEADY)', (x1 + x5) / 2, midY + 1);
+        }
+
+        draw5Row(2, 'PSEL2', PAL.claude, [0, 1, 1, 1, 1]);
+        draw5Row(3, 'PENABLE', PAL.teal, [0, 0, 1, 1, 1]);
+        draw5Row(4, 'PREADY', PAL.amber, [1, 1, 0, 0, 1]);
+
+        // Callout annotation pointing to PREADY = 0 dip
+        ctx.textAlign = 'center';
+        ctx.font = '700 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.amber;
+        ctx.fillText('PREADY = 0 (2 WAIT CYCLES)', waveLeft + colW * 3, 540 + 4 * 82 + 34);
+
+        // Live Time Cursor
+        const cursorX = waveLeft + (cycleT / 3.0) * waveW;
+        ctx.strokeStyle = PAL.amber;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(cursorX, 494);
+        ctx.lineTo(cursorX, 1102);
+        ctx.stroke();
+
+        // Bottom Rule Summary
+        ctx.textAlign = 'left';
+        ctx.font = '600 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.inkSoft;
+        ctx.fillText('RULE: Master must NEVER change PADDR, PWRITE, or', 90, 1054);
+        ctx.fillText('      PWDATA while PENABLE = 1 and PREADY = 0.', 90, 1080);
+      }
+
+      // =========================================================================
+      // SCENE 6 (51s - 60s): AMBA PROTOCOL HIERARCHY & ARCHITECTURE RECAP
+      // =========================================================================
+      function renderScene6(t, localT, dur) {
+        drawSceneHeader(
+          t,
+          localT,
+          dur,
+          '06 / 06 · SUMMARY',
+          'APB in AMBA SoC',
+          '> Optimized for low-bandwidth peripheral control'
+        );
+
+        const c1 = easeOutBack(clamp((localT - 0.2) / 0.55, 0, 1));
+        const c2 = easeOutBack(clamp((localT - 0.5) / 0.55, 0, 1));
+        const c3 = easeOutBack(clamp((localT - 0.8) / 0.55, 0, 1));
+
+        // 1. AMBA 3-Tier Comparison Stack (AXI vs AHB vs APB)
+        const tiers = [
+          {
+            prog: c1,
+            y: 224,
+            tag: 'AXI4 // HIGH BANDWIDTH',
+            title: 'Multi-Core CPU, GPU, DDR Memory',
+            spec: 'Out-of-order bursts · Separate R/W channels',
+            accent: PAL.indigo
+          },
+          {
+            prog: c2,
+            y: 368,
+            tag: 'AHB // SYSTEM BACKBONE',
+            title: 'On-Chip SRAM, DMA, Flash Controller',
+            spec: 'Single-edge pipelined · High clock frequency',
+            accent: PAL.teal
+          },
+          {
+            prog: c3,
+            y: 512,
+            tag: 'APB // PERIPHERAL INTERFACE',
+            title: 'UART, SPI, I2C, GPIO, Timers, Watchdog',
+            spec: 'Non-pipelined · Minimal gates · Ultra-low power',
+            accent: PAL.claude
+          }
+        ];
+
+        for (let i = 0; i < tiers.length; i++) {
+          const tr = tiers[i];
+          ctx.save();
+          ctx.globalAlpha = tr.prog;
+          ctx.translate((1 - tr.prog) * 30, 0);
+
+          drawCard(64, tr.y, W - 128, 122, {
+            fill: i === 2 ? PAL.surfaceWarm : PAL.surface,
+            stroke: i === 2 ? PAL.claude : PAL.border,
+            strokeW: i === 2 ? 2.4 : 1.6,
+            accent: tr.accent
+          });
+
+          ctx.textAlign = 'left';
+          ctx.font = '700 13.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = tr.accent;
+          ctx.fillText(tr.tag, 92, tr.y + 28);
+
+          ctx.font = '800 22px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillStyle = PAL.ink;
+          ctx.fillText(tr.title, 92, tr.y + 62);
+
+          ctx.font = '500 14.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = PAL.inkSoft;
+          ctx.fillText(tr.spec, 92, tr.y + 94);
+
+          ctx.restore();
+        }
+
+        // 2. Final Claude Code Architectural Checklist Card (y: 668 - 1140)
+        const cardProg = easeOutCubic(clamp((localT - 1.1) / 0.7, 0, 1));
+        ctx.save();
+        ctx.globalAlpha = cardProg;
+        drawCard(64, 668, W - 128, 472, {
+          fill: PAL.ink,
+          stroke: PAL.ink,
+          radius: 16
+        });
+
+        ctx.textAlign = 'left';
+        ctx.font = '700 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.claude;
+        ctx.fillText('● claude-code // apb-architecture-recap', 94, 704);
+
+        const takeaways = [
+          {
+            k: '01. SINGLE MASTER',
+            v: 'APB Bridge initiates every transfer; peripherals are strictly passive Slaves.'
+          },
+          {
+            k: '02. 2-CYCLE MINIMUM',
+            v: 'T1 SETUP asserts PSELx; T2 ACCESS asserts PENABLE to complete read/write.'
+          },
+          {
+            k: '03. PREADY HANDSHAKE',
+            v: 'Slaves stretch ACCESS cycles cleanly by holding PREADY = 0 until ready.'
+          },
+          {
+            k: '04. POWER EFFICIENCY',
+            v: 'Zero dynamic toggling when idle — ideal for SoC control registers.'
+          }
+        ];
+
+        for (let k = 0; k < takeaways.length; k++) {
+          const item = takeaways[k];
+          const itemProg = easeOutCubic(clamp((localT - 1.4 - k * 0.45) / 0.6, 0, 1));
+          const iy = 754 + k * 92 + (1 - itemProg) * 14;
+
+          ctx.save();
+          ctx.globalAlpha = cardProg * itemProg;
+          ctx.font = '700 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = PAL.teal;
+          ctx.fillText(item.k, 94, iy);
+
+          ctx.font = '400 16px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillStyle = PAL.surface;
+          // Wrap cleanly across two lines
+          const words = item.v.split(' ');
+          let line1 = '';
+          let line2 = '';
+          for (const w of words) {
+            if ((line1 + w).length < 46) line1 += w + ' ';
+            else line2 += w + ' ';
+          }
+          ctx.fillText(line1.trim(), 94, iy + 26);
+          if (line2) ctx.fillText(line2.trim(), 94, iy + 48);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 4. TOP FIXED PROGRESS BAR & SYNCHRONIZED 00:00 / 01:00 TIMER HUD
+      // =========================================================================
+      function drawTopHUD(t, progress, sceneIdx) {
+        // Full-width top edge progress track (y=0, h=5px)
+        ctx.fillStyle = 'rgba(24, 24, 27, 0.10)';
+        ctx.fillRect(0, 0, W, 5);
+
+        const fillW = W * clamp(progress, 0, 1);
+        ctx.fillStyle = PAL.claude;
+        ctx.fillRect(0, 0, fillW, 5);
+
+        if (progress > 0.002 && progress < 0.999) {
+          ctx.fillStyle = PAL.ink;
+          ctx.fillRect(fillW - 3, 0, 3, 5);
+        }
+
+        // Scene Cut Tick Marks on Top Progress Track (10s, 20s, 31s, 41s, 51s)
+        const cuts = [10 / 60, 20 / 60, 31 / 60, 41 / 60, 51 / 60];
+        ctx.fillStyle = PAL.bg;
+        for (let c = 0; c < cuts.length; c++) {
+          ctx.fillRect(W * cuts[c] - 1, 0, 2, 5);
+        }
+
+        // Top-Right Running Timer (`00:00 / 01:00` -> `01:00 / 01:00`)
+        const timerStr = formatTimer(t);
+        ctx.save();
+        ctx.font = '700 16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = PAL.ink;
+        ctx.fillText(timerStr, W - 24, 16);
+
+        // Subtle 6-segment scene pill indicator at bottom center (y = 1226)
+        const segW = 36;
+        const segGap = 8;
+        const totalSegW = segW * 6 + segGap * 5;
+        const startSegX = (W - totalSegW) / 2;
+        for (let s = 0; s < 6; s++) {
+          ctx.fillStyle =
+            s === sceneIdx
+              ? PAL.claude
+              : s < sceneIdx
+              ? 'rgba(24, 24, 27, 0.35)'
+              : 'rgba(24, 24, 27, 0.12)';
+          ctx.beginPath();
+          ctx.roundRect(startSegX + s * (segW + segGap), 1230, segW, 4, 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. MASTER 24 FPS RENDER LOOP & SHARP 2X SCENE CUTS / TRANSITIONS
+      // =========================================================================
+      const scenes = [
+        { start: 0.0, end: 10.0, fn: renderScene1 },
+        { start: 10.0, end: 20.0, fn: renderScene2 },
+        { start: 20.0, end: 31.0, fn: renderScene3 },
+        { start: 31.0, end: 41.0, fn: renderScene4 },
+        { start: 41.0, end: 51.0, fn: renderScene5 },
+        { start: 51.0, end: 60.0, fn: renderScene6 }
+      ];
+
+      function renderFrame(frameIndex) {
+        const clampedFrame = clamp(frameIndex, 0, TOTAL_FRAMES);
+        const t = clampedFrame / TARGET_FPS; // Exact 24fps timestamp (0.000s -> 60.000s)
+        const progress = clampedFrame / TOTAL_FRAMES;
+
+        // Determine active scene
+        let activeIdx = scenes.length - 1;
+        for (let i = 0; i < scenes.length; i++) {
+          if (t < scenes[i].end) {
+            activeIdx = i;
+            break;
+          }
+        }
+
+        const sc = scenes[activeIdx];
+        const dur = sc.end - sc.start;
+        const localT = clamp(t - sc.start, 0, dur);
+
+        // Snappy 2x architectural wipe/slide transition at scene cuts (0.28s)
+        const transDur = 0.28;
+        const enterEase = easeOutCubic(clamp(localT / transDur, 0, 1));
+        const exitEase =
+          activeIdx === scenes.length - 1
+            ? 1.0
+            : 1.0 - easeInOutCubic(clamp((localT - (dur - transDur)) / transDur, 0, 1));
+
+        // Smooth natural completion settle in final 2.0 seconds (58.0s -> 60.0s)
+        const finalSettle = 1 - 0.7 * easeInOutSine(clamp((t - 58.0) / 2.0, 0, 1));
+        const slideOffsetX = (1 - enterEase) * 44 * finalSettle - (1 - exitEase) * 44;
+
+        // 1. Crisp Claude White Blueprint Grid Background
+        drawBlueprintGrid(t, slideOffsetX, Math.sin(t * 0.5) * 4);
+
+        // 2. Active Scene Content with Snappy Cut Transition
+        ctx.save();
+        ctx.globalAlpha = clamp(enterEase * exitEase, 0, 1);
+        ctx.translate(slideOffsetX, 0);
+        sc.fn(t, localT, dur);
+        ctx.restore();
+
+        // 3. Top Fixed Progress Bar & Synchronized 00:00 / 01:00 Timer
+        drawTopHUD(t, progress, activeIdx);
+      }
+
+      let startTime = null;
+      let currentFrame = -1;
+
+      function tick(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+
+        const elapsedMs = now - startTime;
+        const targetFrame = Math.min(TOTAL_FRAMES, Math.floor(elapsedMs / FRAME_MS));
+
+        if (targetFrame > currentFrame) {
+          currentFrame = targetFrame;
+          renderFrame(currentFrame);
+        }
+
+        if (currentFrame < TOTAL_FRAMES) {
+          requestAnimationFrame(tick);
+        }
+      }
+
+      window.addEventListener('load', function () {
+        currentFrame = 0;
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

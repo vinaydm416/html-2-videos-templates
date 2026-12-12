@@ -1,0 +1,1365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>NVIDIA Spark &amp; N1 GPU — Grace Blackwell Architecture Explainer</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      background-color: #000000;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    canvas {
+      display: block;
+      background-color: #000000;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. CANVAS & 9:16 LOGICAL RESOLUTION (720 x 1280) @ 24 FPS x 60 SECONDS
+      // =========================================================================
+      const W = 720;
+      const H = 1280;
+      const TARGET_FPS = 24;
+      const FRAME_MS = 1000 / TARGET_FPS; // 41.6667 ms
+      const DURATION = 60.0;
+      const TOTAL_FRAMES = TARGET_FPS * DURATION; // 1440 frames
+
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = W / H;
+        const windowRatio = vw / vh;
+
+        let displayW, displayH;
+        if (windowRatio < targetRatio) {
+          displayW = vw;
+          displayH = vw / targetRatio;
+        } else {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.style.width = `${displayW}px`;
+        canvas.style.height = `${displayH}px`;
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+
+      // =========================================================================
+      // 2. COLOR PALETTE, EASING & DETERMINISTIC PHYSICS HELPERS
+      // =========================================================================
+      const PAL = {
+        bg: '#000000',
+        nvGreen: '#76B900',
+        nvBright: '#95E600',
+        nvDim: 'rgba(118, 185, 0, 0.16)',
+        nvStroke: 'rgba(118, 185, 0, 0.55)',
+        white: '#FFFFFF',
+        silver: '#A0AAB2',
+        muted: '#68737D',
+        obsidian: '#111417',
+        silicon: '#1A2026',
+        border: '#27303A',
+        cyan: '#38BDF8',
+        amber: '#F59E0B',
+        coral: '#F43F5E'
+      };
+
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const smoothstep = (e0, e1, x) => {
+        const t = clamp((x - e0) / (e1 - e0), 0, 1);
+        return t * t * (3 - 2 * t);
+      };
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+      const easeInOutCubic = (t) => {
+        const x = clamp(t, 0, 1);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      };
+      const easeOutBack = (t) => {
+        const x = clamp(t, 0, 1);
+        const c1 = 1.55;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+      };
+      const easeInOutSine = (t) => -(Math.cos(Math.PI * clamp(t, 0, 1)) - 1) / 2;
+
+      function formatTimer(sec) {
+        const s = clamp(Math.floor(sec + 1e-6), 0, 60);
+        const mm = String(Math.floor(s / 60)).padStart(2, '0');
+        const ss = String(s % 60).padStart(2, '0');
+        return `${mm}:${ss} / 01:00`;
+      }
+
+      // =========================================================================
+      // 3. SHARED VECTOR & MOTION GRAPHICS PRIMITIVES
+      // =========================================================================
+      function drawSectionHeader(kicker, title, subtitle, alpha, slideY) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(W / 2, 132 + slideY);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        // Kicker pill-free mono tag with emerald accent bar
+        ctx.fillStyle = PAL.nvGreen;
+        ctx.fillRect(-110, -48, 220, 2);
+
+        ctx.font = '700 16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.nvGreen;
+        ctx.fillText(kicker.toUpperCase(), 0, -28);
+
+        // Main Headline
+        ctx.font = '800 42px -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif';
+        ctx.fillStyle = PAL.white;
+        ctx.fillText(title, 0, 16);
+
+        // Concise Technical Subtitle
+        ctx.font = '400 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif';
+        ctx.fillStyle = PAL.silver;
+        ctx.fillText(subtitle, 0, 56);
+
+        ctx.restore();
+      }
+
+      function drawTopHUD(t, progress) {
+        // Ultra-minimal top edge progress track (y=0, h=5px)
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+        ctx.fillRect(0, 0, W, 5);
+
+        const fillW = W * clamp(progress, 0, 1);
+        ctx.fillStyle = PAL.nvGreen;
+        ctx.fillRect(0, 0, fillW, 5);
+
+        if (progress > 0.002 && progress < 0.999) {
+          ctx.fillStyle = PAL.nvBright;
+          ctx.fillRect(fillW - 4, 0, 4, 5);
+        }
+
+        // Top-left subtle architecture tag
+        ctx.save();
+        ctx.font = '700 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = 'rgba(160, 170, 178, 0.65)';
+        ctx.fillText('GRACE BLACKWELL // GB10 · N1X · N1', 24, 16);
+
+        // Top-right synchronized timer (`00:00 / 01:00` -> `01:00 / 01:00`)
+        ctx.textAlign = 'right';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
+        ctx.fillText(formatTimer(t), W - 24, 16);
+        ctx.restore();
+      }
+
+      // Subtle background orbital precision rings (pure vector geometry, no grids/smoke)
+      function drawAmbientDepthRings(t, activeIntensity) {
+        ctx.save();
+        ctx.translate(W / 2, H * 0.53);
+        const radii = [250, 325, 405];
+        for (let i = 0; i < radii.length; i++) {
+          const r = radii[i] + Math.sin(t * 0.4 + i) * 4;
+          ctx.save();
+          ctx.rotate(t * (i % 2 === 0 ? 0.035 : -0.025) + i * 0.8);
+          ctx.strokeStyle = `rgba(118, 185, 0, ${0.05 + activeIntensity * 0.04})`;
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([14, 24, 4, 24]);
+          ctx.beginPath();
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // ACT 1 (0s - 10s): TITLE REVEAL & 2.5D SILICON PACKAGE ASSEMBLY
+      // =========================================================================
+      function renderAct1(t, alpha) {
+        if (alpha <= 0.005) return;
+        const localT = clamp(t, 0, 10.0);
+
+        const titleProg = easeOutCubic(clamp(localT / 1.4, 0, 1));
+        drawSectionHeader(
+          'NVIDIA SILICON ARCHITECTURE',
+          'SPARK & N1 GPU',
+          'Grace Blackwell Unified SoC',
+          alpha * titleProg,
+          (1 - titleProg) * 20
+        );
+
+        // 2.5D Isometric Package Assembly in Center Stage
+        const centerX = W / 2;
+        const centerY = 665;
+        const rotAngle = Math.sin(localT * 0.45) * 0.06;
+        const floatY = Math.sin(localT * 1.1) * 6;
+
+        // Staggered spring assembly of 3 stacked silicon layers
+        const subProg = easeOutBack(clamp((localT - 0.6) / 1.5, 0, 1));
+        const dieProg = easeOutBack(clamp((localT - 1.3) / 1.5, 0, 1));
+        const lidProg = easeOutBack(clamp((localT - 2.1) / 1.5, 0, 1));
+
+        // Subtle emerald radial glow behind SoC
+        ctx.save();
+        ctx.globalAlpha = alpha * dieProg;
+        const glow = ctx.createRadialGradient(centerX, centerY, 20, centerX, centerY, 270);
+        glow.addColorStop(0, 'rgba(118, 185, 0, 0.22)');
+        glow.addColorStop(0.6, 'rgba(118, 185, 0, 0.05)');
+        glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(centerX, centerY, 270, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Helper for 2.5D isometric diamond-rectangle plane
+        function drawIsoLayer(cx, cy, halfW, halfH, thickness, fill, stroke, strokeW, layerAlpha) {
+          if (layerAlpha <= 0.01) return;
+          ctx.save();
+          ctx.globalAlpha = alpha * layerAlpha;
+
+          // Extruded 3D bottom thickness
+          ctx.fillStyle = '#0B0E11';
+          ctx.strokeStyle = stroke;
+          ctx.lineWidth = strokeW;
+          ctx.lineJoin = 'round';
+
+          ctx.beginPath();
+          ctx.moveTo(cx - halfW, cy);
+          ctx.lineTo(cx, cy + halfH);
+          ctx.lineTo(cx + halfW, cy);
+          ctx.lineTo(cx + halfW, cy + thickness);
+          ctx.lineTo(cx, cy + halfH + thickness);
+          ctx.lineTo(cx - halfW, cy + thickness);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Top isometric face
+          ctx.fillStyle = fill;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - halfH);
+          ctx.lineTo(cx + halfW, cy);
+          ctx.lineTo(cx, cy + halfH);
+          ctx.lineTo(cx - halfW, cy);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.restore();
+        }
+
+        // Layer 1: High-Density Organic BGA Substrate
+        const subY = centerY + 68 + (1 - subProg) * 90 + floatY * 0.6;
+        drawIsoLayer(centerX, subY, 236, 134, 16, PAL.obsidian, PAL.border, 2.2, subProg);
+
+        // Layer 2: Monolithic Grace Blackwell Silicon Die (Dual-Tile on Single Package)
+        const dieY = centerY + (1 - dieProg) * -85 + floatY;
+        drawIsoLayer(centerX, dieY, 166, 94, 12, PAL.silicon, PAL.nvGreen, 2.6, dieProg);
+
+        // Internal glowing die partitions on top isometric surface
+        if (dieProg > 0.2) {
+          ctx.save();
+          ctx.globalAlpha = alpha * dieProg;
+          // Left half: Grace 20-Core Armv9 CPU tile
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+          ctx.strokeStyle = PAL.cyan;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(centerX - 10, dieY - 76);
+          ctx.lineTo(centerX - 138, dieY - 4);
+          ctx.lineTo(centerX - 10, dieY + 68);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Right half: Blackwell GPU Tensor/CUDA tile
+          ctx.fillStyle = 'rgba(118, 185, 0, 0.22)';
+          ctx.strokeStyle = PAL.nvGreen;
+          ctx.beginPath();
+          ctx.moveTo(centerX + 10, dieY - 76);
+          ctx.lineTo(centerX + 138, dieY - 4);
+          ctx.lineTo(centerX + 10, dieY + 68);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Central NVLink-C2C vertical bridge line
+          const pulse = 0.6 + 0.4 * Math.sin(localT * 5.0);
+          ctx.strokeStyle = PAL.white;
+          ctx.lineWidth = 2.8;
+          ctx.globalAlpha = alpha * dieProg * pulse;
+          ctx.beginPath();
+          ctx.moveTo(centerX, dieY - 78);
+          ctx.lineTo(centerX, dieY + 70);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Layer 3: Floating Anodized Integrated Heat Spreader (IHS) Frame hovering above
+        const lidHover = -104 + Math.sin(localT * 1.6) * 5 - (1 - lidProg) * 70;
+        const lidY = centerY + lidHover + floatY * 1.2;
+        drawIsoLayer(
+          centerX,
+          lidY,
+          196,
+          110,
+          10,
+          'rgba(26, 32, 38, 0.65)',
+          'rgba(160, 170, 178, 0.65)',
+          1.8,
+          lidProg
+        );
+
+        // Engraved Chip Identifier on IHS
+        if (lidProg > 0.3) {
+          ctx.save();
+          ctx.globalAlpha = alpha * lidProg;
+          ctx.translate(centerX, lidY);
+          ctx.rotate(rotAngle * 0.2);
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = '700 18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = PAL.white;
+          ctx.fillText('GB10 / N1X · N1', 0, -6);
+          ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = PAL.nvGreen;
+          ctx.fillText('SINGLE-PACKAGE GRACE BLACKWELL', 0, 16);
+          ctx.restore();
+        }
+
+        // Bottom 3 Key Spec Callouts emerging sequentially
+        const badges = [
+          { label: 'CPU', val: '20-Core Armv9', color: PAL.cyan, delay: 3.0 },
+          { label: 'GPU', val: 'Blackwell Architecture', color: PAL.nvGreen, delay: 3.6 },
+          { label: 'LINK', val: '600 GB/s NVLink-C2C', color: PAL.white, delay: 4.2 }
+        ];
+
+        for (let b = 0; b < badges.length; b++) {
+          const item = badges[b];
+          const bProg = easeOutCubic(clamp((localT - item.delay) / 1.0, 0, 1));
+          if (bProg <= 0.01) continue;
+
+          const by = 925 + b * 68 + (1 - bProg) * 16;
+          ctx.save();
+          ctx.globalAlpha = alpha * bProg;
+
+          ctx.fillStyle = PAL.obsidian;
+          ctx.strokeStyle = PAL.border;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.roundRect(110, by - 24, W - 220, 48, 10);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.textBaseline = 'middle';
+          ctx.textAlign = 'left';
+          ctx.font = '700 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = item.color;
+          ctx.fillText(item.label, 134, by);
+
+          ctx.textAlign = 'right';
+          ctx.font = '600 18px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillStyle = PAL.white;
+          ctx.fillText(item.val, W - 134, by);
+          ctx.restore();
+        }
+      }
+
+      // =========================================================================
+      // ACT 2 (10s - 22s): UNIFIED DIE ARCHITECTURE & NVLINK-C2C INTERCONNECT
+      // =========================================================================
+      function renderAct2(t, alpha) {
+        if (alpha <= 0.005) return;
+        const localT = clamp(t - 10.0, 0, 12.0);
+        const headerProg = easeOutCubic(clamp(localT / 1.1, 0, 1));
+
+        drawSectionHeader(
+          'HETEROGENEOUS SOC TOPOLOGY',
+          'UNIFIED SILICON DIE',
+          '20-Core Armv9 CPU + Blackwell GPU via NVLink-C2C',
+          alpha * headerProg,
+          (1 - headerProg) * 18
+        );
+
+        const dieX = 76;
+        const dieY = 262;
+        const dieW = W - 152; // 568px
+        const dieH = 820;
+
+        const scaleIn = 0.94 + 0.06 * easeOutCubic(clamp(localT / 1.4, 0, 1));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(W / 2, dieY + dieH / 2);
+        ctx.scale(scaleIn, scaleIn);
+        ctx.translate(-W / 2, -(dieY + dieH / 2));
+
+        // Outer Silicon Package Frame
+        ctx.fillStyle = PAL.obsidian;
+        ctx.strokeStyle = PAL.border;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.roundRect(dieX, dieY, dieW, dieH, 22);
+        ctx.fill();
+        ctx.stroke();
+
+        // ---------------------------------------------------------------------
+        // TOP BLOCK: 20-CORE ARMV9 GRACE CPU COMPLEX (10 X925 + 10 A725)
+        // ---------------------------------------------------------------------
+        const cpuX = dieX + 26;
+        const cpuY = dieY + 28;
+        const cpuW = dieW - 52;
+        const cpuH = 264;
+
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.06)';
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.roundRect(cpuX, cpuY, cpuW, cpuH, 16);
+        ctx.fill();
+        ctx.stroke();
+
+        // CPU Header
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.font = '700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = PAL.white;
+        ctx.fillText('20-Core Armv9 CPU Complex', cpuX + 22, cpuY + 30);
+
+        ctx.textAlign = 'right';
+        ctx.font = '700 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.cyan;
+        ctx.fillText('10× X925 + 10× A725', cpuX + cpuW - 22, cpuY + 30);
+
+        // Row 1: 10 High-Performance Cortex-X925 Cores
+        const coreCols = 10;
+        const gap = 8;
+        const coreW = (cpuW - 44 - gap * (coreCols - 1)) / coreCols;
+        const x925Y = cpuY + 62;
+        const x925H = 78;
+
+        for (let c = 0; c < coreCols; c++) {
+          const cx = cpuX + 22 + c * (coreW + gap);
+          const coreProg = easeOutBack(clamp((localT - 0.4 - c * 0.06) / 0.6, 0, 1));
+          const activePulse = 0.55 + 0.45 * Math.sin(localT * 4.2 + c * 0.7);
+
+          ctx.save();
+          ctx.globalAlpha = alpha * coreProg;
+          ctx.fillStyle = `rgba(56, 189, 248, ${0.14 + activePulse * 0.14})`;
+          ctx.strokeStyle = PAL.cyan;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.roundRect(cx, x925Y, coreW, x925H, 6);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.textAlign = 'center';
+          ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = PAL.white;
+          ctx.fillText('X925', cx + coreW / 2, x925Y + x925H / 2);
+          ctx.restore();
+        }
+
+        // Row 2: 10 High-Efficiency Cortex-A725 Cores
+        const a725Y = x925Y + x925H + 14;
+        const a725H = 62;
+
+        for (let c = 0; c < coreCols; c++) {
+          const cx = cpuX + 22 + c * (coreW + gap);
+          const coreProg = easeOutBack(clamp((localT - 0.8 - c * 0.06) / 0.6, 0, 1));
+          const activePulse = 0.45 + 0.35 * Math.cos(localT * 3.6 + c * 0.8);
+
+          ctx.save();
+          ctx.globalAlpha = alpha * coreProg;
+          ctx.fillStyle = `rgba(148, 163, 184, ${0.10 + activePulse * 0.10})`;
+          ctx.strokeStyle = PAL.silver;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.roundRect(cx, a725Y, coreW, a725H, 6);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.textAlign = 'center';
+          ctx.font = '700 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = PAL.silver;
+          ctx.fillText('A725', cx + coreW / 2, a725Y + a725H / 2);
+          ctx.restore();
+        }
+
+        // Shared L3 Cache Strip
+        const l3Y = a725Y + a725H + 12;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+        ctx.beginPath();
+        ctx.roundRect(cpuX + 22, l3Y, cpuW - 44, 24, 5);
+        ctx.fill();
+        ctx.textAlign = 'center';
+        ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.silver;
+        ctx.fillText('COHERENT SYSTEM CACHE & HARDWARE PREFETCH', cpuX + cpuW / 2, l3Y + 12);
+
+        // ---------------------------------------------------------------------
+        // MIDDLE BRIDGE: 600 GB/s NVLINK-C2C CHIP-TO-CHIP INTERCONNECT
+        // ---------------------------------------------------------------------
+        const bridgeTop = cpuY + cpuH + 14;
+        const bridgeH = 88;
+        const bridgeMidY = bridgeTop + bridgeH / 2;
+
+        // Vertical Bidirectional High-Speed Lanes
+        const numLanes = 16;
+        for (let l = 0; l < numLanes; l++) {
+          const lx = cpuX + 34 + (l / (numLanes - 1)) * (cpuW - 68);
+          ctx.strokeStyle = 'rgba(118, 185, 0, 0.28)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(lx, bridgeTop);
+          ctx.lineTo(lx, bridgeTop + bridgeH);
+          ctx.stroke();
+
+          // Traveling bidirectional signal pulses
+          const dir = l % 2 === 0 ? 1 : -1;
+          const phase = ((localT * 1.9 + l * 0.23) % 1 + 1) % 1;
+          const py = dir === 1
+            ? lerp(bridgeTop + 4, bridgeTop + bridgeH - 4, phase)
+            : lerp(bridgeTop + bridgeH - 4, bridgeTop + 4, phase);
+
+          ctx.fillStyle = dir === 1 ? PAL.nvBright : PAL.cyan;
+          ctx.beginPath();
+          ctx.arc(lx, py, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Central NVLink-C2C Callout Pill
+        ctx.fillStyle = PAL.bg;
+        ctx.strokeStyle = PAL.nvGreen;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.roundRect(W / 2 - 172, bridgeMidY - 20, 344, 40, 20);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.font = '700 15.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.nvBright;
+        ctx.fillText('600 GB/s NVLink-C2C INTERCONNECT', W / 2, bridgeMidY);
+
+        // ---------------------------------------------------------------------
+        // BOTTOM BLOCK: BLACKWELL ARCHITECTURE GPU (SM / CUDA / 5TH-GEN TENSOR)
+        // ---------------------------------------------------------------------
+        const gpuX = cpuX;
+        const gpuY = bridgeTop + bridgeH + 14;
+        const gpuW = cpuW;
+        const gpuH = 382;
+
+        ctx.fillStyle = 'rgba(118, 185, 0, 0.07)';
+        ctx.strokeStyle = PAL.nvGreen;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.roundRect(gpuX, gpuY, gpuW, gpuH, 16);
+        ctx.fill();
+        ctx.stroke();
+
+        // GPU Header
+        ctx.textAlign = 'left';
+        ctx.font = '700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = PAL.white;
+        ctx.fillText('Blackwell GPU Engine', gpuX + 22, gpuY + 30);
+
+        ctx.textAlign = 'right';
+        ctx.font = '700 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.nvBright;
+        ctx.fillText('N1X: 6,144 CUDA · N1: 2,560 CUDA', gpuX + gpuW - 22, gpuY + 30);
+
+        // Streaming Multiprocessor (SM) Compute Array (6 cols x 4 rows = 24 SM clusters)
+        const smCols = 6;
+        const smRows = 4;
+        const smGap = 10;
+        const smW = (gpuW - 44 - smGap * (smCols - 1)) / smCols;
+        const smH = 54;
+        const smStartY = gpuY + 60;
+
+        for (let r = 0; r < smRows; r++) {
+          for (let c = 0; c < smCols; c++) {
+            const idx = r * smCols + c;
+            const sx = gpuX + 22 + c * (smW + smGap);
+            const sy = smStartY + r * (smH + smGap);
+
+            const smProg = easeOutCubic(clamp((localT - 1.2 - idx * 0.03) / 0.6, 0, 1));
+            // Diagonal compute wave sweeping across Tensor & CUDA cores
+            const wave = Math.sin(localT * 3.8 - (r + c) * 0.65);
+            const intensity = 0.5 + 0.5 * wave;
+
+            ctx.save();
+            ctx.globalAlpha = alpha * smProg;
+            ctx.fillStyle = `rgba(118, 185, 0, ${0.12 + intensity * 0.26})`;
+            ctx.strokeStyle = intensity > 0.7 ? PAL.nvBright : 'rgba(118, 185, 0, 0.65)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.roundRect(sx, sy, smW, smH, 7);
+            ctx.fill();
+            ctx.stroke();
+
+            // Sub-partition line showing Tensor + CUDA + RT cores
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+            ctx.textAlign = 'center';
+            ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+            ctx.fillText(`SM ${String(idx + 1).padStart(2, '0')}`, sx + smW / 2, sy + 20);
+
+            ctx.fillStyle = PAL.nvBright;
+            ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+            ctx.fillText('FP4 TENSOR', sx + smW / 2, sy + 38);
+            ctx.restore();
+          }
+        }
+
+        // Bottom GPU Feature Strip: 5th-Gen Tensor Cores + 4th-Gen RT + DLSS 4.5
+        const featY = smStartY + smRows * (smH + smGap) + 6;
+        ctx.fillStyle = 'rgba(118, 185, 0, 0.16)';
+        ctx.strokeStyle = 'rgba(118, 185, 0, 0.45)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(gpuX + 22, featY, gpuW - 44, 42, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.font = '700 13.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.white;
+        ctx.fillText('5TH-GEN TENSOR CORES (FP4)  ·  4TH-GEN RT  ·  DLSS 4.5', gpuX + gpuW / 2, featY + 21);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // ACT 3 (22s - 35s): UNIFIED LPDDR5X MEMORY VS SPLIT VRAM BOTTLENECK
+      // =========================================================================
+      function renderAct3(t, alpha) {
+        if (alpha <= 0.005) return;
+        const localT = clamp(t - 22.0, 0, 13.0);
+        const headerProg = easeOutCubic(clamp(localT / 1.1, 0, 1));
+
+        drawSectionHeader(
+          'COHERENT MEMORY ARCHITECTURE',
+          'UP TO 128 GB UNIFIED',
+          'Zero-Copy LPDDR5x Pool Eliminates PCIe Bottlenecks',
+          alpha * headerProg,
+          (1 - headerProg) * 18
+        );
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // ---------------------------------------------------------------------
+        // TOP PANEL: TRADITIONAL DISCRETE SPLIT ARCHITECTURE (BOTTLENECK)
+        // ---------------------------------------------------------------------
+        const topBoxY = 262;
+        const topBoxH = 260;
+        const boxX = 64;
+        const boxW = W - 128;
+
+        ctx.fillStyle = PAL.obsidian;
+        ctx.strokeStyle = 'rgba(244, 63, 94, 0.42)';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.roundRect(boxX, topBoxY, boxW, topBoxH, 16);
+        ctx.fill();
+        ctx.stroke();
+
+        // Label
+        ctx.textAlign = 'left';
+        ctx.font = '700 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.coral;
+        ctx.fillText('TRADITIONAL PC // SPLIT MEMORY BOTTLENECK', boxX + 24, topBoxY + 28);
+
+        // CPU RAM Node (Left)
+        const nodeW = 192;
+        const nodeH = 128;
+        const nodeY = topBoxY + 62;
+        const leftNodeX = boxX + 26;
+        const rightNodeX = boxX + boxW - 26 - nodeW;
+
+        ctx.fillStyle = PAL.silicon;
+        ctx.strokeStyle = PAL.border;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.roundRect(leftNodeX, nodeY, nodeW, nodeH, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.font = '700 17px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = PAL.white;
+        ctx.fillText('Host CPU + RAM', leftNodeX + nodeW / 2, nodeY + 46);
+        ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.silver;
+        ctx.fillText('System DDR5 Pool', leftNodeX + nodeW / 2, nodeY + 76);
+
+        // Discrete GPU VRAM Node (Right)
+        ctx.fillStyle = PAL.silicon;
+        ctx.beginPath();
+        ctx.roundRect(rightNodeX, nodeY, nodeW, nodeH, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = '700 17px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = PAL.white;
+        ctx.fillText('Discrete GPU', rightNodeX + nodeW / 2, nodeY + 46);
+        ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.coral;
+        ctx.fillText('16–24 GB VRAM Cap', rightNodeX + nodeW / 2, nodeY + 76);
+
+        // Narrow PCIe Bus Bottleneck Bridge with Stalling Packets
+        const pcieLeft = leftNodeX + nodeW;
+        const pcieRight = rightNodeX;
+        const pcieY = nodeY + nodeH / 2;
+
+        ctx.strokeStyle = 'rgba(244, 63, 94, 0.5)';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.moveTo(pcieLeft, pcieY);
+        ctx.lineTo(pcieRight, pcieY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Slow queued packets piling up at PCIe bottleneck
+        for (let p = 0; p < 4; p++) {
+          const cycle = ((localT * 0.45 + p * 0.25) % 1);
+          // Ease-in-out slow crawl across narrow PCIe link
+          const px = lerp(pcieLeft + 10, pcieRight - 10, easeInOutCubic(cycle));
+          ctx.fillStyle = PAL.coral;
+          ctx.beginPath();
+          ctx.arc(px, pcieY, 5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.coral;
+        ctx.fillText('SLOW PCIe COPY', (pcieLeft + pcieRight) / 2, pcieY - 22);
+        ctx.fillStyle = PAL.muted;
+        ctx.fillText('DUPLICATE DATA · OOM ON LARGE MODELS', W / 2, topBoxY + topBoxH - 26);
+
+        // ---------------------------------------------------------------------
+        // BOTTOM PANEL: NVIDIA SPARK & N1X UNIFIED COHERENT LPDDR5X POOL
+        // ---------------------------------------------------------------------
+        const botBoxY = 556;
+        const botBoxH = 545;
+
+        ctx.fillStyle = PAL.obsidian;
+        ctx.strokeStyle = PAL.nvGreen;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.roundRect(boxX, botBoxY, boxW, botBoxH, 18);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.textAlign = 'left';
+        ctx.font = '700 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.nvBright;
+        ctx.fillText('NVIDIA SPARK / N1X // ZERO-COPY UNIFIED MEMORY', boxX + 24, botBoxY + 30);
+
+        // Dual Compute Engines at Top of Unified Architecture
+        const engW = (boxW - 72) / 2;
+        const engH = 112;
+        const engY = botBoxY + 58;
+        const cpuEngX = boxX + 24;
+        const gpuEngX = boxX + 48 + engW;
+
+        // Armv9 CPU Block
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.12)';
+        ctx.strokeStyle = PAL.cyan;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.roundRect(cpuEngX, engY, engW, engH, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.font = '700 19px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = PAL.white;
+        ctx.fillText('20-Core Armv9 CPU', cpuEngX + engW / 2, engY + 42);
+        ctx.font = '600 13.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.cyan;
+        ctx.fillText('DIRECT POINTER ACCESS', cpuEngX + engW / 2, engY + 74);
+
+        // Blackwell GPU Block
+        ctx.fillStyle = 'rgba(118, 185, 0, 0.15)';
+        ctx.strokeStyle = PAL.nvGreen;
+        ctx.beginPath();
+        ctx.roundRect(gpuEngX, engY, engW, engH, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = '700 19px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = PAL.white;
+        ctx.fillText('Blackwell GPU', gpuEngX + engW / 2, engY + 42);
+        ctx.font = '600 13.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.nvBright;
+        ctx.fillText('DIRECT POINTER ACCESS', gpuEngX + engW / 2, engY + 74);
+
+        // Wide 256-Bit Coherent Fabric Channels Feeding Single 128 GB Pool
+        const memY = engY + engH + 92;
+        const memH = 246;
+        const memX = boxX + 24;
+        const memW = boxW - 48;
+
+        // High-speed parallel data streams between CPU/GPU and Unified Memory
+        for (let s = 0; s < 14; s++) {
+          const isLeft = s < 7;
+          const localIdx = isLeft ? s : s - 7;
+          const baseX = isLeft
+            ? cpuEngX + 24 + (localIdx / 6) * (engW - 48)
+            : gpuEngX + 24 + (localIdx / 6) * (engW - 48);
+
+          ctx.strokeStyle = isLeft
+            ? 'rgba(56, 189, 248, 0.35)'
+            : 'rgba(118, 185, 0, 0.42)';
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(baseX, engY + engH);
+          ctx.lineTo(baseX, memY);
+          ctx.stroke();
+
+          // Rapid momentum-driven packets
+          const speed = 2.4;
+          const pPhase = ((localT * speed + s * 0.19) % 1);
+          const dir = s % 2 === 0 ? 1 : -1;
+          const py = dir === 1
+            ? lerp(engY + engH + 6, memY - 6, pPhase)
+            : lerp(memY - 6, engY + engH + 6, pPhase);
+
+          ctx.fillStyle = isLeft ? PAL.cyan : PAL.nvBright;
+          ctx.beginPath();
+          ctx.arc(baseX, py, 3.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Unified 128 GB LPDDR5x Memory Pool Reservoir
+        ctx.fillStyle = 'rgba(118, 185, 0, 0.10)';
+        ctx.strokeStyle = PAL.nvGreen;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.roundRect(memX, memY, memW, memH, 16);
+        ctx.fill();
+        ctx.stroke();
+
+        // 8 LPDDR5x Memory Banks Inside Unified Pool
+        const bankCols = 4;
+        const bankRows = 2;
+        const bGap = 12;
+        const bW = (memW - 40 - bGap * (bankCols - 1)) / bankCols;
+        const bH = 44;
+        const bStartY = memY + 96;
+
+        for (let r = 0; r < bankRows; r++) {
+          for (let c = 0; c < bankCols; c++) {
+            const idx = r * bankCols + c;
+            const bx = memX + 20 + c * (bW + bGap);
+            const by = bStartY + r * (bH + bGap);
+            const active = 0.5 + 0.5 * Math.sin(localT * 4.5 + idx * 0.9);
+
+            ctx.fillStyle = `rgba(118, 185, 0, ${0.14 + active * 0.22})`;
+            ctx.strokeStyle = 'rgba(149, 230, 0, 0.65)';
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.roundRect(bx, by, bW, bH, 7);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.textAlign = 'center';
+            ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+            ctx.fillStyle = PAL.white;
+            ctx.fillText(`CH ${idx + 1} · 16GB`, bx + bW / 2, by + bH / 2);
+          }
+        }
+
+        // Main Memory Capacity Headline inside Pool
+        ctx.textAlign = 'center';
+        ctx.font = '800 32px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = PAL.white;
+        ctx.fillText('128 GB Unified LPDDR5x', W / 2, memY + 38);
+
+        ctx.font = '600 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.nvBright;
+        ctx.fillText('256-BIT BUS · 273 GB/s · 64 GB ON N1', W / 2, memY + 68);
+
+        // Bottom zero-copy note
+        ctx.font = '600 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.silver;
+        ctx.fillText('SHARED ADDRESS SPACE · ZERO CPU↔GPU MEMORY COPY', W / 2, memY + memH - 20);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // ACT 4 (35s - 48s): COMPUTE & EFFICIENCY TIERS (N1X / SPARK VS N1)
+      // =========================================================================
+      function renderAct4(t, alpha) {
+        if (alpha <= 0.005) return;
+        const localT = clamp(t - 35.0, 0, 13.0);
+        const headerProg = easeOutCubic(clamp(localT / 1.1, 0, 1));
+
+        drawSectionHeader(
+          'SCALABLE PERFORMANCE & POWER',
+          'N1X / SPARK VS N1',
+          '1 PetaFLOP FP4 AI Compute on Compact Silicon',
+          alpha * headerProg,
+          (1 - headerProg) * 18
+        );
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // ---------------------------------------------------------------------
+        // TOP HERO DIAL: 1 PETAFLOP FP4 AI COMPUTE GAUGE
+        // ---------------------------------------------------------------------
+        const dialCx = W / 2;
+        const dialCy = 415;
+        const dialR = 128;
+        const gaugeProg = easeOutCubic(clamp((localT - 0.4) / 2.0, 0, 1));
+
+        // Background arc
+        const startAng = Math.PI * 0.8;
+        const endAng = Math.PI * 2.2;
+        ctx.strokeStyle = PAL.silicon;
+        ctx.lineWidth = 18;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(dialCx, dialCy, dialR, startAng, endAng);
+        ctx.stroke();
+
+        // Active emerald arc
+        const curEndAng = lerp(startAng, endAng, gaugeProg);
+        const arcGrad = ctx.createLinearGradient(dialCx - dialR, dialCy, dialCx + dialR, dialCy);
+        arcGrad.addColorStop(0, PAL.cyan);
+        arcGrad.addColorStop(0.5, PAL.nvGreen);
+        arcGrad.addColorStop(1, PAL.nvBright);
+
+        ctx.strokeStyle = arcGrad;
+        ctx.beginPath();
+        ctx.arc(dialCx, dialCy, dialR, startAng, curEndAng);
+        ctx.stroke();
+
+        // Animated dial tip pulse
+        const tipX = dialCx + Math.cos(curEndAng) * dialR;
+        const tipY = dialCy + Math.sin(curEndAng) * dialR;
+        ctx.fillStyle = PAL.white;
+        ctx.beginPath();
+        ctx.arc(tipX, tipY, 7, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Center PetaFLOP Metric Readout
+        const pfVal = (1.0 * gaugeProg).toFixed(2);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '800 44px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.white;
+        ctx.fillText(`${pfVal} PF`, dialCx, dialCy - 10);
+
+        ctx.font = '700 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.nvBright;
+        ctx.fillText('FP4 AI COMPUTE (1,000 TOPS)', dialCx, dialCy + 28);
+
+        ctx.font = '600 14px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = PAL.silver;
+        ctx.fillText('Up to 200B-Parameter Local LLM Inference', dialCx, dialCy + 56);
+
+        // ---------------------------------------------------------------------
+        // TIER COMPARISON CARDS: DGX SPARK / N1X vs THIN-AND-LIGHT N1
+        // ---------------------------------------------------------------------
+        const card1Prog = easeOutCubic(clamp((localT - 1.2) / 1.2, 0, 1));
+        const card2Prog = easeOutCubic(clamp((localT - 2.0) / 1.2, 0, 1));
+
+        function drawTierCard(y, prog, accent, badge, title, specs, barRatio, tdpText) {
+          if (prog <= 0.01) return;
+          ctx.save();
+          ctx.globalAlpha = alpha * prog;
+          ctx.translate(0, (1 - prog) * 24);
+
+          const cx = 64;
+          const cw = W - 128;
+          const ch = 228;
+
+          ctx.fillStyle = PAL.obsidian;
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.roundRect(cx, y, cw, ch, 16);
+          ctx.fill();
+          ctx.stroke();
+
+          // Tier Badge
+          ctx.textAlign = 'left';
+          ctx.font = '700 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = accent;
+          ctx.fillText(badge, cx + 24, y + 28);
+
+          // TDP Envelope Tag on Top Right
+          ctx.textAlign = 'right';
+          ctx.fillStyle = PAL.white;
+          ctx.fillText(tdpText, cx + cw - 24, y + 28);
+
+          // Tier Title
+          ctx.textAlign = 'left';
+          ctx.font = '800 25px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillStyle = PAL.white;
+          ctx.fillText(title, cx + 24, y + 64);
+
+          // Animated Relative Compute Bar
+          const barX = cx + 24;
+          const barY = y + 96;
+          const barW = cw - 48;
+          const barH = 14;
+
+          ctx.fillStyle = PAL.silicon;
+          ctx.beginPath();
+          ctx.roundRect(barX, barY, barW, barH, 7);
+          ctx.fill();
+
+          const activeBarW = barW * barRatio * easeOutCubic(clamp((localT - 1.8) / 1.6, 0, 1));
+          ctx.fillStyle = accent;
+          ctx.beginPath();
+          ctx.roundRect(barX, barY, Math.max(14, activeBarW), barH, 7);
+          ctx.fill();
+
+          // 3 Clean Spec Pills inside Card
+          const pillW = (cw - 48 - 20) / 3;
+          const pillY = y + 132;
+          for (let i = 0; i < specs.length; i++) {
+            const px = cx + 24 + i * (pillW + 10);
+            ctx.fillStyle = PAL.silicon;
+            ctx.beginPath();
+            ctx.roundRect(px, pillY, pillW, 72, 10);
+            ctx.fill();
+
+            ctx.textAlign = 'center';
+            ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+            ctx.fillStyle = PAL.silver;
+            ctx.fillText(specs[i].k, px + pillW / 2, pillY + 24);
+
+            ctx.font = '700 17px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+            ctx.fillStyle = PAL.white;
+            ctx.fillText(specs[i].v, px + pillW / 2, pillY + 50);
+          }
+
+          ctx.restore();
+        }
+
+        // Card 1: DGX Spark / N1X Flagship SoC
+        drawTierCard(
+          595,
+          card1Prog,
+          PAL.nvGreen,
+          'FLAGSHIP DESKSIDE & WORKSTATION',
+          'DGX Spark (GB10) / N1X SoC',
+          [
+            { k: 'CUDA CORES', v: '6,144' },
+            { k: 'AI COMPUTE', v: '1,000 TOPS' },
+            { k: 'UNIFIED RAM', v: '128 GB' }
+          ],
+          1.0,
+          '45W – 140W TDP'
+        );
+
+        // Card 2: Thin-and-Light N1 Laptop SoC
+        drawTierCard(
+          855,
+          card2Prog,
+          PAL.cyan,
+          'ULTRA-EFFICIENT MOBILE AI',
+          'NVIDIA N1 Laptop SoC',
+          [
+            { k: 'CUDA CORES', v: '2,560' },
+            { k: 'GRAPHICS', v: 'DLSS 4.5' },
+            { k: 'UNIFIED RAM', v: '64 GB' }
+          ],
+          0.44,
+          '18W – 45W TDP'
+        );
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // ACT 5 (48s - 60s): FULL SYSTEM INTEGRATION & FINAL SILICON EMBLEM
+      // =========================================================================
+      function renderAct5(t, alpha) {
+        if (alpha <= 0.005) return;
+        const localT = clamp(t - 48.0, 0, 12.0);
+        const headerProg = easeOutCubic(clamp(localT / 1.2, 0, 1));
+
+        // Smooth natural settling deceleration into frame 1440 (60.0s)
+        const settleEase = 1 - easeInOutSine(clamp((localT - 9.0) / 3.0, 0, 1));
+
+        drawSectionHeader(
+          'PERSONAL AI SUPERCOMPUTING',
+          'GRACE BLACKWELL',
+          'Data-Center Architecture in Compact Form',
+          alpha * headerProg,
+          (1 - headerProg) * 18
+        );
+
+        const cx = W / 2;
+        const cy = 530;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Rotating Precision Geometric Ring System around Silicon Emblem
+        const outerRot = localT * 0.14 * settleEase;
+        const innerRot = -localT * 0.22 * settleEase;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(outerRot);
+        ctx.strokeStyle = 'rgba(118, 185, 0, 0.38)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([28, 16]);
+        ctx.beginPath();
+        ctx.arc(0, 0, 210, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(innerRot);
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([12, 18]);
+        ctx.beginPath();
+        ctx.arc(0, 0, 184, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // Sleek Compact DGX Spark / N1 Silicon Chassis Emblem
+        const chipSize = 276;
+        const half = chipSize / 2;
+
+        // Ambient emerald halo
+        const halo = ctx.createRadialGradient(cx, cy, 30, cx, cy, 240);
+        halo.addColorStop(0, 'rgba(118, 185, 0, 0.25)');
+        halo.addColorStop(0.65, 'rgba(118, 185, 0, 0.06)');
+        halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 240, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Gold/Emerald edge contact pins around SoC perimeter
+        ctx.fillStyle = PAL.nvGreen;
+        const pinsPerSide = 14;
+        for (let p = 0; p < pinsPerSide; p++) {
+          const offset = -half + 24 + (p / (pinsPerSide - 1)) * (chipSize - 48);
+          // Top & Bottom pins
+          ctx.fillRect(cx + offset - 3, cy - half - 9, 6, 9);
+          ctx.fillRect(cx + offset - 3, cy + half, 6, 9);
+          // Left & Right pins
+          ctx.fillRect(cx - half - 9, cy + offset - 3, 9, 6);
+          ctx.fillRect(cx + half, cy + offset - 3, 9, 6);
+        }
+
+        // Main Obsidian Chip Package
+        ctx.fillStyle = PAL.obsidian;
+        ctx.strokeStyle = PAL.nvGreen;
+        ctx.lineWidth = 3.0;
+        ctx.beginPath();
+        ctx.roundRect(cx - half, cy - half, chipSize, chipSize, 26);
+        ctx.fill();
+        ctx.stroke();
+
+        // Inner Brushed Silicon Bezel
+        ctx.fillStyle = PAL.silicon;
+        ctx.strokeStyle = PAL.border;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.roundRect(cx - half + 18, cy - half + 18, chipSize - 36, chipSize - 36, 18);
+        ctx.fill();
+        ctx.stroke();
+
+        // Stylized NVIDIA-inspired Geometric Eye/Spiral Vector Mark
+        ctx.save();
+        ctx.translate(cx, cy - 38);
+        ctx.strokeStyle = PAL.nvBright;
+        ctx.lineWidth = 4.2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(0, 0, 26, Math.PI * 0.15, Math.PI * 1.85);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, 14, Math.PI * 0.4, Math.PI * 2.05);
+        ctx.stroke();
+        ctx.fillStyle = PAL.white;
+        ctx.beginPath();
+        ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Chip Title Typography
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '800 32px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = PAL.white;
+        ctx.fillText('SPARK & N1', cx, cy + 22);
+
+        ctx.font = '700 14.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = PAL.nvBright;
+        ctx.fillText('GB10 · N1X · N1 ARCHITECTURE', cx, cy + 56);
+
+        // Three Final Summary Pillar Cards (Staggered Entrance, Crisp Settled Final Frame)
+        const pillars = [
+          {
+            metric: '1 PetaFLOP FP4',
+            detail: '5th-Gen Tensor Cores · 200B Local AI',
+            accent: PAL.nvGreen,
+            delay: 1.0
+          },
+          {
+            metric: '128 GB Unified Memory',
+            detail: 'Coherent LPDDR5x · 600 GB/s NVLink-C2C',
+            accent: PAL.cyan,
+            delay: 1.8
+          },
+          {
+            metric: 'Blackwell + Armv9 SoC',
+            detail: '20-Core CPU + Up to 6,144 CUDA Cores',
+            accent: PAL.white,
+            delay: 2.6
+          }
+        ];
+
+        for (let i = 0; i < pillars.length; i++) {
+          const p = pillars[i];
+          const pProg = easeOutCubic(clamp((localT - p.delay) / 1.2, 0, 1));
+          if (pProg <= 0.01) continue;
+
+          const py = 835 + i * 112 + (1 - pProg) * 22;
+          ctx.save();
+          ctx.globalAlpha = alpha * pProg;
+
+          ctx.fillStyle = PAL.obsidian;
+          ctx.strokeStyle = PAL.border;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.roundRect(72, py, W - 144, 88, 14);
+          ctx.fill();
+          ctx.stroke();
+
+          // Left vertical accent bar
+          ctx.fillStyle = p.accent;
+          ctx.beginPath();
+          ctx.roundRect(72, py + 16, 5, 56, 3);
+          ctx.fill();
+
+          ctx.textAlign = 'left';
+          ctx.font = '800 23px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillStyle = PAL.white;
+          ctx.fillText(p.metric, 102, py + 32);
+
+          ctx.font = '600 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          ctx.fillStyle = PAL.silver;
+          ctx.fillText(p.detail, 102, py + 62);
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 4. MASTER 24 FPS RENDER LOOP & SEAMLESS CROSS-ACT CHOREOGRAPHY
+      // =========================================================================
+      function getActEnvelope(t, start, end, isFirst, isLast) {
+        const fade = 0.9;
+        const fadeIn = isFirst ? 1.0 : smoothstep(start - fade * 0.5, start + fade * 0.5, t);
+        const fadeOut = isLast ? 1.0 : 1.0 - smoothstep(end - fade * 0.5, end + fade * 0.5, t);
+        return clamp(fadeIn * fadeOut, 0, 1);
+      }
+
+      function renderFrame(frameIndex) {
+        const clampedFrame = clamp(frameIndex, 0, TOTAL_FRAMES);
+        const t = clampedFrame / TARGET_FPS; // Exact discrete 24fps time (0.000s -> 60.000s)
+        const progress = clampedFrame / TOTAL_FRAMES;
+
+        // Pure AMOLED Black Background (#000000) — zero grids, smoke, or borders
+        ctx.fillStyle = PAL.bg;
+        ctx.fillRect(0, 0, W, H);
+
+        // Subtle continuous ambient geometric depth rings
+        const ringPulse = 0.5 + 0.5 * Math.sin(t * 0.35);
+        drawAmbientDepthRings(t, ringPulse);
+
+        // Seamless Continuous 5-Act Sequence across 60.0s (1440 frames)
+        const a1 = getActEnvelope(t, 0.0, 10.0, true, false);
+        const a2 = getActEnvelope(t, 10.0, 22.0, false, false);
+        const a3 = getActEnvelope(t, 22.0, 35.0, false, false);
+        const a4 = getActEnvelope(t, 35.0, 48.0, false, false);
+        const a5 = getActEnvelope(t, 48.0, 60.0, false, true);
+
+        renderAct1(t, a1);
+        renderAct2(t, a2);
+        renderAct3(t, a3);
+        renderAct4(t, a4);
+        renderAct5(t, a5);
+
+        // Top Fixed Progress Bar & Synchronized 00:00 / 01:00 Timer
+        drawTopHUD(t, progress);
+      }
+
+      let startTime = null;
+      let currentFrame = -1;
+
+      function tick(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+
+        const elapsedMs = now - startTime;
+        const targetFrame = Math.min(TOTAL_FRAMES, Math.floor(elapsedMs / FRAME_MS));
+
+        if (targetFrame > currentFrame) {
+          currentFrame = targetFrame;
+          renderFrame(currentFrame);
+        }
+
+        if (currentFrame < TOTAL_FRAMES) {
+          requestAnimationFrame(tick);
+        }
+      }
+
+      window.addEventListener('load', function () {
+        currentFrame = 0;
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>
