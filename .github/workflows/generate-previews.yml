@@ -1,0 +1,68 @@
+name: Generate HTML Preview Thumbnails
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Playwright & Chromium
+        run: |
+          pip install playwright pillow
+          playwright install chromium
+      - name: Capture small thumbnails for HTML files
+        run: |
+          python - << 'EOF'
+          import os, urllib.parse
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          from PIL import Image
+
+          skip_dirs = {'.git', '.github', 'assets'}
+          html_files = []
+          for root, dirs, files in os.walk('.'):
+              dirs[:] = [d for d in dirs if d not in skip_dirs]
+              if root == '.':
+                  continue
+              for f in sorted(files):
+                  if f.endswith('.html'):
+                      rel = os.path.relpath(os.path.join(root, f), '.').replace('\\', '/')
+                      html_files.append(rel)
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              page = browser.new_page(viewport={'width': 540, 'height': 960})
+              for idx, rel in enumerate(html_files, 1):
+                  out_path = Path('assets/previews') / (rel + '.jpg')
+                  if out_path.exists():
+                      continue
+                  out_path.parent.mkdir(parents=True, exist_ok=True)
+                  url = 'file://' + os.path.abspath(rel)
+                  try:
+                      page.goto(url, wait_until='load', timeout=15000)
+                      page.wait_for_timeout(1200)
+                      tmp_png = str(out_path) + '.png'
+                      page.screenshot(path=tmp_png)
+                      img = Image.open(tmp_png).convert('RGB')
+                      img.thumbnail((240, 426))
+                      img.save(out_path, 'JPEG', quality=75, optimize=True)
+                      os.remove(tmp_png)
+                  except Exception as e:
+                      print(f"Skip {rel}: {e}")
+              browser.close()
+          EOF
+      - name: Commit thumbnails
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add assets/previews
+          git diff --staged --quiet || (git commit -m "Add small HTML preview thumbnails [skip ci]" && git push)
