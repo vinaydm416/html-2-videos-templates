@@ -119,7 +119,10 @@ jobs:
               '',
           ])
 
-          for sec in sections:
+          for sec_idx, sec in enumerate(sections):
+              if sec_idx > 0:
+                  lines.append('---')
+                  lines.append('')
               icon, _ = sec_meta[sec]
               sec_upper = sec.upper()
               lines.append('<details>')
@@ -146,7 +149,7 @@ jobs:
                           f'▶ {safe_label}',
                       )
                       if os.path.exists(f'assets/previews/{rel}.jpg'):
-                          thumb_img = f'<img src="https://raw.githubusercontent.com/vinaydm416/html-2-vid/main/assets/previews/{enc_path}.jpg" width="90" alt="{html.escape(label)}" />'
+                          thumb_img = f'<img src="https://raw.githubusercontent.com/vinaydm416/html-2-vid/main/assets/previews/{enc_path}.jpg" width="140" alt="{html.escape(label)}" />'
                           thumb_cell = ext_link(live_url, thumb_img)
                       else:
                           thumb_cell = '—'
