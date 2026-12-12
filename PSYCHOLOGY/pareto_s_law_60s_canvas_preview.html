@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Pareto's Law — 60s Visual Preview</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #F8F7F4;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    canvas {
+      display: block;
+      background-color: #F8F7F4;
+      width: min(100vw, 56.25vh);
+      height: min(177.777778vw, 100vh);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const canvas = document.getElementById("stage");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      // Fixed 720x1280 9:16 vertical resolution
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      canvas.width = WIDTH;
+      canvas.height = HEIGHT;
+
+      // Locked 24 FPS & exact 60-second duration (1,440 frames)
+      const FPS = 24;
+      const FRAME_INTERVAL = 1000 / FPS;
+      const TOTAL_SECONDS = 60;
+      const TOTAL_FRAMES = FPS * TOTAL_SECONDS;
+
+      // Palette matching clean editorial alabaster & deep crimson
+      const BG_COLOR = "#F8F7F4";
+      const CRIMSON = "#8B0000";
+      const CHARCOAL = "#1A1A1A";
+      const SUBTLE_INK = "#333333";
+
+      // Easing utilities
+      const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp01(t), 3);
+      const easeInOutCubic = (t) => {
+        const x = clamp01(t);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      };
+      const easeOutQuart = (t) => 1 - Math.pow(1 - clamp01(t), 4);
+      const rangeProgress = (time, start, end) => clamp01((time - start) / (end - start));
+
+      // Smooth damped landing curve for heavy stones settling with subtle weight
+      function settleDrop(t) {
+        const x = clamp01(t);
+        if (x === 0) return 0;
+        if (x === 1) return 1;
+        if (x < 0.72) {
+          const p = x / 0.72;
+          return p * p; // Gravity acceleration down to contact
+        }
+        const b = (x - 0.72) / 0.28;
+        // Gentle damped micro-settle upon contact
+        return 1 - Math.sin(b * Math.PI) * 0.035 * (1 - b);
+      }
+
+      // Deterministic PRNG for organic mineral speckles on the river stones
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      // Generate deterministic mineral texture dots & subtle quartz veins per stone
+      function createStoneTexture(seed, rx, ry) {
+        const rand = mulberry32(seed);
+        const specks = [];
+        const count = Math.floor((rx * ry) / 42);
+        for (let i = 0; i < count; i++) {
+          const angle = rand() * Math.PI * 2;
+          const dist = Math.sqrt(rand()) * 0.92;
+          specks.push({
+            x: Math.cos(angle) * rx * dist,
+            y: Math.sin(angle) * ry * dist,
+            r: 0.7 + rand() * 1.9,
+            light: rand() > 0.48,
+            alpha: 0.06 + rand() * 0.14
+          });
+        }
+        const veins = [];
+        for (let v = 0; v < 3; v++) {
+          const startX = (rand() - 0.5) * rx * 1.2;
+          const startY = (rand() - 0.5) * ry * 0.8;
+          veins.push({
+            x1: startX,
+            y1: startY,
+            cx: startX + (rand() - 0.5) * rx * 0.6,
+            cy: startY + (rand() - 0.5) * ry * 0.5,
+            x2: startX + (rand() - 0.5) * rx * 0.9,
+            y2: startY + (rand() - 0.5) * ry * 0.6,
+            alpha: 0.08 + rand() * 0.08
+          });
+        }
+        return { specks, veins };
+      }
+
+      // Stone definitions (Left 20% Effort Stack + Right 80% Results Stack)
+      const GROUND_Y = 1135;
+
+      const leftStones = [
+        {
+          id: "L0",
+          cx: 178,
+          restY: GROUND_Y - 40,
+          rx: 102,
+          ry: 42,
+          skew: -0.03,
+          startSec: 14.5,
+          endSec: 17.2,
+          tex: createStoneTexture(101, 102, 42)
+        },
+        {
+          id: "L1",
+          cx: 181,
+          restY: GROUND_Y - 102,
+          rx: 72,
+          ry: 28,
+          skew: 0.04,
+          startSec: 16.4,
+          endSec: 19.0,
+          tex: createStoneTexture(102, 72, 28)
+        }
+      ];
+
+      const rightStones = [
+        {
+          id: "R0",
+          cx: 486,
+          restY: GROUND_Y - 58,
+          rx: 174,
+          ry: 60,
+          skew: 0.02,
+          startSec: 24.0,
+          endSec: 26.8,
+          tex: createStoneTexture(201, 174, 60)
+        },
+        {
+          id: "R1",
+          cx: 484,
+          restY: GROUND_Y - 154,
+          rx: 152,
+          ry: 48,
+          skew: -0.025,
+          startSec: 25.8,
+          endSec: 28.5,
+          tex: createStoneTexture(202, 152, 48)
+        },
+        {
+          id: "R2",
+          cx: 487,
+          restY: GROUND_Y - 232,
+          rx: 114,
+          ry: 38,
+          skew: 0.03,
+          startSec: 27.6,
+          endSec: 30.2,
+          tex: createStoneTexture(203, 114, 38)
+        },
+        {
+          id: "R3",
+          cx: 486,
+          restY: GROUND_Y - 300,
+          rx: 94,
+          ry: 36,
+          skew: -0.02,
+          startSec: 29.4,
+          endSec: 32.0,
+          tex: createStoneTexture(204, 94, 36)
+        }
+      ];
+
+      // Draw an organic river stone with 3D shading, specular top sheen, mineral texture, and contact shadow
+      function drawRiverStone(stone, currentY, alpha, lightShiftX, scaleY = 1) {
+        if (alpha <= 0.001) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(stone.cx, currentY);
+        ctx.rotate(stone.skew);
+        ctx.scale(1, scaleY);
+
+        const rx = stone.rx;
+        const ry = stone.ry;
+
+        // Organic river pebble silhouette (slightly flattened bottom, softly domed top)
+        ctx.beginPath();
+        ctx.moveTo(-rx, ry * 0.08);
+        ctx.bezierCurveTo(-rx, -ry * 0.72, -rx * 0.45, -ry * 1.02, 0, -ry);
+        ctx.bezierCurveTo(rx * 0.48, -ry * 1.02, rx, -ry * 0.70, rx, ry * 0.08);
+        ctx.bezierCurveTo(rx, ry * 0.78, rx * 0.46, ry * 0.98, 0, ry * 0.96);
+        ctx.bezierCurveTo(-rx * 0.48, ry * 0.98, -rx, ry * 0.76, -rx, ry * 0.08);
+        ctx.closePath();
+
+        // Clip interior for gradients & natural basalt mineral grain
+        ctx.save();
+        ctx.clip();
+
+        // Base 3D spherical-ellipsoid lighting gradient
+        const grad = ctx.createRadialGradient(
+          -rx * 0.22 + lightShiftX,
+          -ry * 0.42,
+          rx * 0.08,
+          0,
+          ry * 0.1,
+          rx * 1.18
+        );
+        grad.addColorStop(0, "#6E7073");
+        grad.addColorStop(0.28, "#4A4C4F");
+        grad.addColorStop(0.68, "#2B2C2E");
+        grad.addColorStop(1, "#161718");
+        ctx.fillStyle = grad;
+        ctx.fillRect(-rx * 1.2, -ry * 1.2, rx * 2.4, ry * 2.4);
+
+        // Subtle mineral quartz veins
+        ctx.lineWidth = 1.1;
+        for (let i = 0; i < stone.tex.veins.length; i++) {
+          const v = stone.tex.veins[i];
+          ctx.beginPath();
+          ctx.moveTo(v.x1, v.y1);
+          ctx.quadraticCurveTo(v.cx, v.cy, v.x2, v.y2);
+          ctx.strokeStyle = `rgba(215, 218, 222, ${v.alpha})`;
+          ctx.stroke();
+        }
+
+        // Tactile basalt grain speckles
+        for (let i = 0; i < stone.tex.specks.length; i++) {
+          const sp = stone.tex.specks[i];
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, sp.r, 0, Math.PI * 2);
+          ctx.fillStyle = sp.light
+            ? `rgba(225, 228, 232, ${sp.alpha})`
+            : `rgba(10, 10, 12, ${sp.alpha * 1.3})`;
+          ctx.fill();
+        }
+
+        // Soft top-rim highlight sheen
+        const sheenGrad = ctx.createLinearGradient(0, -ry, 0, -ry * 0.1);
+        sheenGrad.addColorStop(0, "rgba(255, 255, 255, 0.24)");
+        sheenGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+        ctx.fillStyle = sheenGrad;
+        ctx.beginPath();
+        ctx.ellipse(lightShiftX * 0.5, -ry * 0.48, rx * 0.68, ry * 0.34, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Warm reflected bounce light on the lower edge
+        const bounceGrad = ctx.createLinearGradient(0, ry * 0.45, 0, ry);
+        bounceGrad.addColorStop(0, "rgba(248, 247, 244, 0)");
+        bounceGrad.addColorStop(1, "rgba(248, 247, 244, 0.14)");
+        ctx.fillStyle = bounceGrad;
+        ctx.fillRect(-rx * 1.1, ry * 0.4, rx * 2.2, ry * 0.7);
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      // Draw soft ambient ground shadow beneath each stone stack
+      function drawGroundShadow(cx, rx, progress) {
+        if (progress <= 0.001) return;
+        ctx.save();
+        ctx.globalAlpha = progress;
+
+        // Wide diffuse ambient occlusion shadow
+        const outerGrad = ctx.createRadialGradient(cx, GROUND_Y + 4, rx * 0.1, cx, GROUND_Y + 4, rx * 1.25);
+        outerGrad.addColorStop(0, "rgba(25, 25, 25, 0.26)");
+        outerGrad.addColorStop(0.55, "rgba(25, 25, 25, 0.10)");
+        outerGrad.addColorStop(1, "rgba(25, 25, 25, 0)");
+        ctx.fillStyle = outerGrad;
+        ctx.beginPath();
+        ctx.ellipse(cx, GROUND_Y + 4, rx * 1.25, 22, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Tight contact shadow directly under base stone
+        const innerGrad = ctx.createRadialGradient(cx, GROUND_Y + 2, rx * 0.05, cx, GROUND_Y + 2, rx * 0.85);
+        innerGrad.addColorStop(0, "rgba(15, 15, 15, 0.42)");
+        innerGrad.addColorStop(1, "rgba(15, 15, 15, 0)");
+        ctx.fillStyle = innerGrad;
+        ctx.beginPath();
+        ctx.ellipse(cx, GROUND_Y + 2, rx * 0.85, 11, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // Draw a partial quadratic bezier curve with an animated hand-drawn arrowhead
+      function drawAnimatedCurvedArrow(p0, p1, p2, progress, lineWidth = 4.2) {
+        const t = clamp01(progress);
+        if (t <= 0.001) return;
+
+        ctx.save();
+        ctx.strokeStyle = CHARCOAL;
+        ctx.lineWidth = lineWidth;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        // Sub-segment of quadratic Bezier from 0 to t
+        const q0 = p0;
+        const q1 = {
+          x: p0.x + (p1.x - p0.x) * t,
+          y: p0.y + (p1.y - p0.y) * t
+        };
+        const q2 = {
+          x: (1 - t) * (1 - t) * p0.x + 2 * (1 - t) * t * p1.x + t * t * p2.x,
+          y: (1 - t) * (1 - t) * p0.y + 2 * (1 - t) * t * p1.y + t * t * p2.y
+        };
+
+        ctx.beginPath();
+        ctx.moveTo(q0.x, q0.y);
+        ctx.quadraticCurveTo(q1.x, q1.y, q2.x, q2.y);
+        ctx.stroke();
+
+        // Arrowhead emerges smoothly during the final 35% of the stroke
+        const headP = clamp01((t - 0.65) / 0.35);
+        if (headP > 0.01) {
+          const dx = 2 * (1 - t) * (p1.x - p0.x) + 2 * t * (p2.x - p1.x);
+          const dy = 2 * (1 - t) * (p1.y - p0.y) + 2 * t * (p2.y - p1.y);
+          const angle = Math.atan2(dy, dx);
+          const headLen = 19 * easeOutCubic(headP);
+
+          ctx.beginPath();
+          ctx.moveTo(
+            q2.x - headLen * Math.cos(angle - 0.52),
+            q2.y - headLen * Math.sin(angle - 0.52)
+          );
+          ctx.lineTo(q2.x, q2.y);
+          ctx.lineTo(
+            q2.x - headLen * Math.cos(angle + 0.52),
+            q2.y - headLen * Math.sin(angle + 0.52)
+          );
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      // Draw Header Section (00s - 06s)
+      function drawHeader(t) {
+        const seriesP = easeOutCubic(rangeProgress(t, 0.3, 2.2));
+        const lawP = easeOutCubic(rangeProgress(t, 1.4, 3.4));
+        const titleP = easeOutCubic(rangeProgress(t, 2.6, 4.8));
+        const ruleP = easeOutCubic(rangeProgress(t, 4.2, 5.8));
+
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "alphabetic";
+
+        // 1. "UNFAIR ADVANTAGE SERIES" with wide tracking
+        if (seriesP > 0.001) {
+          ctx.save();
+          ctx.globalAlpha = seriesP;
+          const yOffset = (1 - seriesP) * 14;
+          ctx.font = "500 18px 'Helvetica Neue', Helvetica, Arial, sans-serif";
+          ctx.fillStyle = SUBTLE_INK;
+          if ("letterSpacing" in ctx) {
+            ctx.letterSpacing = "7px";
+          }
+          ctx.fillText("UNFAIR ADVANTAGE SERIES", WIDTH / 2 + 3.5, 92 + yOffset);
+          ctx.restore();
+        }
+
+        // 2. "— LAW 2 —" with crimson flanking horizontal lines
+        if (lawP > 0.001) {
+          ctx.save();
+          ctx.globalAlpha = lawP;
+          const yLaw = 176 + (1 - lawP) * 14;
+
+          ctx.font = "600 32px Georgia, 'Times New Roman', serif";
+          ctx.fillStyle = CHARCOAL;
+          ctx.fillText("LAW 2", WIDTH / 2, yLaw);
+
+          const lineLen = 46 * lawP;
+          ctx.strokeStyle = CRIMSON;
+          ctx.lineWidth = 2.2;
+
+          // Left flanking rule
+          ctx.beginPath();
+          ctx.moveTo(WIDTH / 2 - 74, yLaw - 10);
+          ctx.lineTo(WIDTH / 2 - 74 - lineLen, yLaw - 10);
+          ctx.stroke();
+
+          // Right flanking rule
+          ctx.beginPath();
+          ctx.moveTo(WIDTH / 2 + 74, yLaw - 10);
+          ctx.lineTo(WIDTH / 2 + 74 + lineLen, yLaw - 10);
+          ctx.stroke();
+
+          ctx.restore();
+        }
+
+        // 3. "PARETO’S LAW" bold condensed editorial serif headline
+        if (titleP > 0.001) {
+          ctx.save();
+          ctx.globalAlpha = titleP;
+          const yTitle = 286 + (1 - titleP) * 20;
+
+          // Slight horizontal condensation matching classic editorial display serif
+          ctx.translate(WIDTH / 2, yTitle);
+          ctx.scale(0.84, 1.04);
+
+          ctx.font = "700 104px Georgia, 'Times New Roman', serif";
+          const part1 = "PARETO’S ";
+          const part2 = "LAW";
+          const w1 = ctx.measureText(part1).width;
+          const w2 = ctx.measureText(part2).width;
+          const startX = -(w1 + w2) / 2;
+
+          ctx.textAlign = "left";
+          ctx.fillStyle = CRIMSON;
+          ctx.fillText(part1, startX, 0);
+
+          ctx.fillStyle = CHARCOAL;
+          ctx.fillText(part2, startX + w1, 0);
+
+          ctx.restore();
+        }
+
+        // 4. Short centered crimson divider line below headline
+        if (ruleP > 0.001) {
+          ctx.save();
+          ctx.globalAlpha = ruleP;
+          const halfW = 44 * ruleP;
+          ctx.strokeStyle = CRIMSON;
+          ctx.lineWidth = 3.5;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(WIDTH / 2 - halfW, 322);
+          ctx.lineTo(WIDTH / 2 + halfW, 322);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // Draw Explanatory Quote (06s - 14s)
+      function drawQuote(t) {
+        const line1P = easeOutCubic(rangeProgress(t, 6.2, 9.2));
+        const line2P = easeOutCubic(rangeProgress(t, 8.2, 11.4));
+        const highlightP = easeInOutCubic(rangeProgress(t, 10.6, 13.4));
+
+        if (line1P <= 0.001) return;
+
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "alphabetic";
+        ctx.font = "400 34px Georgia, 'Times New Roman', serif";
+
+        // Line 1: "80% of results come from 20% of effort;"
+        ctx.save();
+        ctx.globalAlpha = line1P;
+        const y1 = 384 + (1 - line1P) * 14;
+        ctx.fillStyle = CHARCOAL;
+        ctx.fillText("80% of results come from 20% of effort;", WIDTH / 2, y1);
+        ctx.restore();
+
+        // Line 2: "focus on the few actions that matter most."
+        if (line2P > 0.001) {
+          ctx.save();
+          ctx.globalAlpha = line2P;
+          const y2 = 430 + (1 - line2P) * 14;
+
+          const prefix = "focus on the few actions that ";
+          const emphasis = "matter most.";
+          const wPrefix = ctx.measureText(prefix).width;
+          const wEmph = ctx.measureText(emphasis).width;
+          const startX = WIDTH / 2 - (wPrefix + wEmph) / 2;
+
+          ctx.textAlign = "left";
+          ctx.fillStyle = CHARCOAL;
+          ctx.fillText(prefix, startX, y2);
+
+          // Smooth color transition into deep crimson for "matter most."
+          const r = Math.round(26 + (139 - 26) * highlightP);
+          ctx.fillStyle = `rgb(${r}, 0, 0)`;
+          ctx.fillText(emphasis, startX + wPrefix, y2);
+
+          // Subtle crimson underline accent beneath "matter most."
+          if (highlightP > 0.05) {
+            ctx.strokeStyle = `rgba(139, 0, 0, ${0.45 * highlightP})`;
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            ctx.moveTo(startX + wPrefix, y2 + 7);
+            ctx.lineTo(startX + wPrefix + wEmph * highlightP, y2 + 7);
+            ctx.stroke();
+          }
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // Draw Stone Stacks, Callout Labels, Curved Arrows & 38s-52s Leverage Energy Transfer
+      function drawStacksAndCallouts(t) {
+        // Ambient light shift for subtle 52s-60s & 38s-52s realism
+        const lightShiftX = Math.sin(t * 0.35) * 14;
+
+        // Subtle breathing micro-levitation during 38s - 60s
+        const activeBreath = easeInOutCubic(rangeProgress(t, 37.5, 40.5));
+        const breathWave1 = Math.sin(t * 1.15) * 2.4 * activeBreath;
+        const breathWave2 = Math.sin(t * 1.15 - 0.8) * 3.2 * activeBreath;
+
+        // 1. Left Stack Ground Shadow & Stones (14s - 24s)
+        const leftShadowP = easeOutCubic(rangeProgress(t, 14.0, 16.2));
+        drawGroundShadow(178, 106, leftShadowP);
+
+        for (let i = 0; i < leftStones.length; i++) {
+          const st = leftStones[i];
+          const p = rangeProgress(t, st.startSec, st.endSec);
+          if (p > 0.001) {
+            const drop = settleDrop(p);
+            const alpha = easeOutQuart(clamp01(p * 2.4));
+            const startY = st.restY - 190;
+            const microFloat = i === 1 ? breathWave1 * 0.7 : breathWave1 * 0.25;
+            const y = startY + (st.restY - startY) * drop - microFloat;
+            drawRiverStone(st, y, alpha, lightShiftX);
+          }
+        }
+
+        // 2. Right Stack Ground Shadow & Stones (24s - 38s)
+        const rightShadowP = easeOutCubic(rangeProgress(t, 23.6, 25.8));
+        drawGroundShadow(486, 178, rightShadowP);
+
+        for (let i = 0; i < rightStones.length; i++) {
+          const st = rightStones[i];
+          const p = rangeProgress(t, st.startSec, st.endSec);
+          if (p > 0.001) {
+            const drop = settleDrop(p);
+            const alpha = easeOutQuart(clamp01(p * 2.4));
+            const startY = st.restY - 220;
+            const layerFactor = (i + 1) / rightStones.length;
+            const microFloat = breathWave2 * layerFactor;
+            const y = startY + (st.restY - startY) * drop - microFloat;
+            drawRiverStone(st, y, alpha, lightShiftX);
+          }
+        }
+
+        // 3. Left Callout: "20% EFFORT" + Curved Arrow (19.2s - 23.5s)
+        const leftLabelP = easeOutCubic(rangeProgress(t, 19.2, 21.4));
+        const leftArrowP = easeInOutCubic(rangeProgress(t, 20.6, 23.2));
+
+        if (leftLabelP > 0.001) {
+          ctx.save();
+          ctx.globalAlpha = leftLabelP;
+          const yOff = (1 - leftLabelP) * 14;
+
+          ctx.textAlign = "center";
+          ctx.textBaseline = "alphabetic";
+          ctx.font = "700 62px Georgia, 'Times New Roman', serif";
+          ctx.fillStyle = CRIMSON;
+          ctx.fillText("20%", 186, 868 + yOff);
+
+          ctx.font = "600 21px 'Helvetica Neue', Helvetica, Arial, sans-serif";
+          ctx.fillStyle = CHARCOAL;
+          if ("letterSpacing" in ctx) {
+            ctx.letterSpacing = "4.5px";
+          }
+          ctx.fillText("EFFORT", 188, 902 + yOff);
+          ctx.restore();
+        }
+
+        if (leftArrowP > 0.001) {
+          drawAnimatedCurvedArrow(
+            { x: 120, y: 896 },
+            { x: 96, y: 946 },
+            { x: 132, y: 994 },
+            leftArrowP,
+            4.0
+          );
+        }
+
+        // 4. Right Callout: "80% RESULTS" + Curved Arrow (32.2s - 37.5s)
+        const rightLabelP = easeOutCubic(rangeProgress(t, 32.2, 34.8));
+        const rightArrowP = easeInOutCubic(rangeProgress(t, 34.0, 37.0));
+
+        if (rightLabelP > 0.001) {
+          ctx.save();
+          ctx.globalAlpha = rightLabelP;
+          const yOff = (1 - rightLabelP) * 14;
+
+          ctx.textAlign = "center";
+          ctx.textBaseline = "alphabetic";
+          ctx.font = "700 66px Georgia, 'Times New Roman', serif";
+          ctx.fillStyle = CRIMSON;
+          ctx.fillText("80%", 502, 650 + yOff);
+
+          ctx.font = "600 21px 'Helvetica Neue', Helvetica, Arial, sans-serif";
+          ctx.fillStyle = CHARCOAL;
+          if ("letterSpacing" in ctx) {
+            ctx.letterSpacing = "4.5px";
+          }
+          ctx.fillText("RESULTS", 504, 684 + yOff);
+          ctx.restore();
+        }
+
+        if (rightArrowP > 0.001) {
+          drawAnimatedCurvedArrow(
+            { x: 594, y: 652 },
+            { x: 642, y: 710 },
+            { x: 596, y: 778 },
+            rightArrowP,
+            4.2
+          );
+        }
+
+        // 5. Leverage Energy Transfer Arc & Pulse (38s - 52s)
+        // Subtle minimalist crimson-gold kinetic arc connecting 20% Effort -> 80% Results
+        const transferWindow =
+          easeInOutCubic(rangeProgress(t, 38.0, 40.2)) *
+          (1 - easeInOutCubic(rangeProgress(t, 50.0, 52.5)));
+
+        if (transferWindow > 0.005) {
+          ctx.save();
+          const pStart = { x: 245, y: 1005 };
+          const pCtrl = { x: 325, y: 845 };
+          const pEnd = { x: 392, y: 845 };
+
+          // Delicate dashed leverage trajectory arc
+          ctx.beginPath();
+          ctx.moveTo(pStart.x, pStart.y);
+          ctx.quadraticCurveTo(pCtrl.x, pCtrl.y, pEnd.x, pEnd.y);
+          ctx.setLineDash([4, 8]);
+          ctx.lineDashOffset = -t * 22;
+          ctx.strokeStyle = `rgba(139, 0, 0, ${0.26 * transferWindow})`;
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Smooth traveling luminous pulse along the 80/20 leverage arc
+          const pulseCycle = ((t - 38.0) % 3.5) / 3.5;
+          const u = easeInOutCubic(pulseCycle);
+          const px = (1 - u) * (1 - u) * pStart.x + 2 * (1 - u) * u * pCtrl.x + u * u * pEnd.x;
+          const py = (1 - u) * (1 - u) * pStart.y + 2 * (1 - u) * u * pCtrl.y + u * u * pEnd.y;
+          const pulseAlpha = Math.sin(u * Math.PI) * transferWindow;
+
+          const glow = ctx.createRadialGradient(px, py, 1, px, py, 16);
+          glow.addColorStop(0, `rgba(139, 0, 0, ${0.75 * pulseAlpha})`);
+          glow.addColorStop(1, "rgba(139, 0, 0, 0)");
+          ctx.fillStyle = glow;
+          ctx.beginPath();
+          ctx.arc(px, py, 16, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.arc(px, py, 3.8, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(139, 0, 0, ${0.95 * pulseAlpha})`;
+          ctx.fill();
+
+          // Subtle amplification ring on the 80% crown stone when pulse arrives
+          if (u > 0.72) {
+            const ringP = (u - 0.72) / 0.28;
+            const ringAlpha = (1 - ringP) * 0.28 * transferWindow;
+            ctx.beginPath();
+            ctx.ellipse(
+              486,
+              GROUND_Y - 300 - breathWave2,
+              94 + ringP * 28,
+              36 + ringP * 12,
+              0,
+              0,
+              Math.PI * 2
+            );
+            ctx.strokeStyle = `rgba(139, 0, 0, ${ringAlpha})`;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
+
+          ctx.restore();
+        }
+      }
+
+      // Format elapsed time strictly as MM:SS / 01:00
+      function formatTimer(elapsedSec) {
+        const clamped = Math.min(TOTAL_SECONDS, Math.max(0, Math.floor(elapsedSec + 1e-6)));
+        const mins = String(Math.floor(clamped / 60)).padStart(2, "0");
+        const secs = String(clamped % 60).padStart(2, "0");
+        return `${mins}:${secs} / 01:00`;
+      }
+
+      // Draw Top Progress Bar & Running Timer (`00:00 / 01:00`)
+      function drawTopHUD(elapsedSec, progressRatio) {
+        // Subtle light gray track across the very top edge
+        ctx.fillStyle = "rgba(26, 26, 26, 0.10)";
+        ctx.fillRect(0, 0, WIDTH, 5);
+
+        // Deep crimson progress fill
+        ctx.fillStyle = CRIMSON;
+        ctx.fillRect(0, 0, WIDTH * clamp01(progressRatio), 5);
+
+        // Clean minimal tabular running timer at top right
+        ctx.save();
+        ctx.font = "600 18px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace";
+        ctx.fillStyle = "rgba(26, 26, 26, 0.62)";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "top";
+        ctx.fillText(formatTimer(elapsedSec), WIDTH - 20, 14);
+        ctx.restore();
+      }
+
+      // Render a single exact frame (0 to 1440)
+      function renderFrame(frameIndex) {
+        const clampedFrame = Math.min(TOTAL_FRAMES, Math.max(0, frameIndex));
+        const elapsedSec = clampedFrame / FPS;
+        const progressRatio = clampedFrame / TOTAL_FRAMES;
+
+        // Pure, solid alabaster background (#F8F7F4) — zero grids, smoke, waves, or noise
+        ctx.fillStyle = BG_COLOR;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Continuous 60-second visual choreography
+        drawHeader(elapsedSec);
+        drawQuote(elapsedSec);
+        drawStacksAndCallouts(elapsedSec);
+
+        // Top progress bar and running elapsed timer
+        drawTopHUD(elapsedSec, progressRatio);
+      }
+
+      // Strict 24 FPS Delta-Time Accumulation Loop
+      let currentFrame = 0;
+      let lastTimestamp = null;
+      let accumulator = 0;
+
+      function tick(timestamp) {
+        if (lastTimestamp === null) {
+          lastTimestamp = timestamp;
+          renderFrame(0);
+        }
+
+        const delta = timestamp - lastTimestamp;
+        lastTimestamp = timestamp;
+        accumulator += delta;
+
+        if (accumulator >= FRAME_INTERVAL) {
+          const steps = Math.floor(accumulator / FRAME_INTERVAL);
+          accumulator %= FRAME_INTERVAL;
+
+          if (currentFrame < TOTAL_FRAMES) {
+            currentFrame = Math.min(TOTAL_FRAMES, currentFrame + steps);
+            renderFrame(currentFrame);
+          }
+        }
+
+        if (currentFrame < TOTAL_FRAMES) {
+          requestAnimationFrame(tick);
+        }
+      }
+
+      window.addEventListener("load", () => {
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>
