@@ -1,0 +1,1368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Golden Hour Balcony Silhouettes — 60s 24FPS Motion Graphic</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      background-color: #000000;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    canvas {
+      display: block;
+      background-color: #FC9C58;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. CANVAS & 9:16 LOGICAL RESOLUTION (720 x 1280) @ 24 FPS x 60 SECONDS
+      // =========================================================================
+      const W = 720;
+      const H = 1280;
+      const TARGET_FPS = 24;
+      const DT = 1 / TARGET_FPS; // 0.0416667s per frame
+      const FRAME_MS = 1000 / TARGET_FPS;
+      const DURATION = 60.0; // Exact 60.0 seconds
+      const TOTAL_FRAMES = TARGET_FPS * DURATION; // 1440 frames
+
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = W / H;
+        const windowRatio = vw / vh;
+
+        let displayW, displayH;
+        if (windowRatio < targetRatio) {
+          displayW = vw;
+          displayH = vw / targetRatio;
+        } else {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.style.width = `${displayW}px`;
+        canvas.style.height = `${displayH}px`;
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+
+      // =========================================================================
+      // 2. EASING, INTERPOLATION & DETERMINISTIC HELPERS
+      // =========================================================================
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const smoothstep = (e0, e1, x) => {
+        const t = clamp((x - e0) / (e1 - e0), 0, 1);
+        return t * t * (3 - 2 * t);
+      };
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+      const easeInOutSine = (t) => -(Math.cos(Math.PI * clamp(t, 0, 1)) - 1) / 2;
+
+      function formatTimer(sec) {
+        const s = clamp(Math.floor(sec + 1e-6), 0, 60);
+        const mm = String(Math.floor(s / 60)).padStart(2, '0');
+        const ss = String(s % 60).padStart(2, '0');
+        return `${mm}:${ss} / 01:00`;
+      }
+
+      function hexLerp(c1, c2, t) {
+        const r1 = parseInt(c1.slice(1, 3), 16);
+        const g1 = parseInt(c1.slice(3, 5), 16);
+        const b1 = parseInt(c1.slice(5, 7), 16);
+        const r2 = parseInt(c2.slice(1, 3), 16);
+        const g2 = parseInt(c2.slice(3, 5), 16);
+        const b2 = parseInt(c2.slice(5, 7), 16);
+        const r = Math.round(lerp(r1, r2, t));
+        const g = Math.round(lerp(g1, g2, t));
+        const b = Math.round(lerp(b1, b2, t));
+        return `rgb(${r}, ${g}, ${b})`;
+      }
+
+      // =========================================================================
+      // 3. SCENE ENTITIES & MOTION GRAPHIC STATE
+      // =========================================================================
+      // Multi-depth soaring birds matching reference silhouette choreography
+      const birds = [
+        // 0: Hero soaring hawk upper-center (passes near top photographer)
+        {
+          layer: 'mid',
+          type: 'hawk',
+          baseX: 315,
+          baseY: 112,
+          ampX: 95,
+          ampY: 24,
+          freqX: 0.14,
+          freqY: 0.28,
+          phase: 0.4,
+          scale: 0.96,
+          flapFreq: 2.35,
+          glideDuty: 0.58
+        },
+        // 1: Hawk crossing directly in front of the golden sun disc
+        {
+          layer: 'sun',
+          type: 'hawk',
+          baseX: 145,
+          baseY: 128,
+          ampX: 115,
+          ampY: 16,
+          freqX: 0.11,
+          freqY: 0.22,
+          phase: 1.55,
+          scale: 0.78,
+          flapFreq: 2.1,
+          glideDuty: 0.65
+        },
+        // 2: High upper-left thermal bird
+        {
+          layer: 'far',
+          type: 'hawk',
+          baseX: 235,
+          baseY: 22,
+          ampX: 70,
+          ampY: 12,
+          freqX: 0.09,
+          freqY: 0.18,
+          phase: 2.8,
+          scale: 0.56,
+          flapFreq: 2.6,
+          glideDuty: 0.62
+        },
+        // 3: Graceful swallow/gull gliding left-mid
+        {
+          layer: 'mid',
+          type: 'gull',
+          baseX: 72,
+          baseY: 230,
+          ampX: 68,
+          ampY: 18,
+          freqX: 0.16,
+          freqY: 0.32,
+          phase: 4.1,
+          scale: 0.88,
+          flapFreq: 2.8,
+          glideDuty: 0.50
+        },
+        // 4: Graceful swallow/gull gliding center-upper
+        {
+          layer: 'mid',
+          type: 'gull',
+          baseX: 215,
+          baseY: 292,
+          ampX: 85,
+          ampY: 22,
+          freqX: 0.13,
+          freqY: 0.26,
+          phase: 0.9,
+          scale: 0.95,
+          flapFreq: 2.5,
+          glideDuty: 0.55
+        },
+        // 5: Far left edge banking gull
+        {
+          layer: 'far',
+          type: 'gull',
+          baseX: 25,
+          baseY: 325,
+          ampX: 55,
+          ampY: 16,
+          freqX: 0.15,
+          freqY: 0.30,
+          phase: 3.3,
+          scale: 0.80,
+          flapFreq: 2.9,
+          glideDuty: 0.48
+        },
+        // 6: Mid-height soaring hawk above palm canopy
+        {
+          layer: 'mid',
+          type: 'hawk',
+          baseX: 145,
+          baseY: 438,
+          ampX: 88,
+          ampY: 20,
+          freqX: 0.12,
+          freqY: 0.24,
+          phase: 5.1,
+          scale: 0.84,
+          flapFreq: 2.25,
+          glideDuty: 0.60
+        },
+        // 7: Foreground soaring hawk swooping above lower palm fronds
+        {
+          layer: 'fg',
+          type: 'hawk',
+          baseX: 132,
+          baseY: 598,
+          ampX: 92,
+          ampY: 26,
+          freqX: 0.15,
+          freqY: 0.30,
+          phase: 2.05,
+          scale: 1.05,
+          flapFreq: 2.15,
+          glideDuty: 0.62
+        }
+      ];
+
+      // Foreground tall grass blades at the bottom edge (y: 1160 - 1280)
+      const grassBlades = [];
+      for (let i = 0; i < 115; i++) {
+        const u = i / 114;
+        const x = u * 525 + Math.sin(i * 19.7) * 4;
+        const h = 48 + (Math.sin(i * 7.3) * 0.5 + 0.5) * 68;
+        const lean = Math.sin(i * 3.1) * 14;
+        const width = 3.2 + (i % 3) * 1.1;
+        grassBlades.push({
+          x,
+          h,
+          lean,
+          width,
+          phase: i * 0.37,
+          stiffness: 0.75 + (i % 4) * 0.12
+        });
+      }
+
+      // =========================================================================
+      // 4. SKY & GOLDEN SUN WITH ROTATING PILL RAYS
+      // =========================================================================
+      function drawSkyAndSun(t, progress, settleFactor) {
+        // Warm sunset coral-orange sky transitioning smoothly into deeper golden twilight
+        const topSky = hexLerp('#FC9C58', '#F27D42', easeInOutSine(progress));
+        const botSky = hexLerp('#FCA664', '#F9944A', easeInOutSine(progress));
+
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, H);
+        skyGrad.addColorStop(0, topSky);
+        skyGrad.addColorStop(0.65, '#FC9C58');
+        skyGrad.addColorStop(1, botSky);
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, W, H);
+
+        // Sun vertical sunset drift (starts at y=132, gently descends by 48px over 60s)
+        const sunX = 132 + Math.sin(t * 0.08) * 3;
+        const sunY = 132 + easeInOutSine(progress) * 46;
+        const sunR = 62;
+
+        // Soft warm radial solar corona glow (clean, no grids or smoke)
+        const pulse = 0.5 + 0.5 * Math.sin(t * 1.4);
+        const coronaR = 155 + pulse * 14;
+        const corona = ctx.createRadialGradient(sunX, sunY, sunR * 0.85, sunX, sunY, coronaR);
+        corona.addColorStop(0, 'rgba(246, 223, 14, 0.32)');
+        corona.addColorStop(0.55, 'rgba(252, 186, 52, 0.12)');
+        corona.addColorStop(1, 'rgba(252, 156, 88, 0)');
+        ctx.fillStyle = corona;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, coronaR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 10 Rotating Golden Pill-Shaped Rays (matching reference image geometry)
+        const numRays = 10;
+        const baseRotation = t * 0.14 * settleFactor;
+        ctx.save();
+        ctx.translate(sunX, sunY);
+        ctx.rotate(baseRotation);
+        ctx.fillStyle = '#F6DF0E';
+
+        for (let i = 0; i < numRays; i++) {
+          const angle = (i / numRays) * Math.PI * 2;
+          const rayPulse = Math.sin(t * 2.2 + i * 0.9);
+          const innerDist = sunR + 13 + rayPulse * 2.2;
+          const rayLen = 34 + rayPulse * 4.5;
+          const rayThick = 11.5;
+
+          ctx.save();
+          ctx.rotate(angle);
+          ctx.beginPath();
+          ctx.roundRect(innerDist, -rayThick / 2, rayLen, rayThick, rayThick / 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.restore();
+
+        // Crisp Golden Sun Disc
+        const discScale = 1 + Math.sin(t * 1.4) * 0.014;
+        ctx.save();
+        ctx.translate(sunX, sunY);
+        ctx.scale(discScale, discScale);
+        ctx.fillStyle = '#F6DF0E';
+        ctx.beginPath();
+        ctx.arc(0, 0, sunR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        return { sunX, sunY, sunR };
+      }
+
+      // =========================================================================
+      // 5. ARTICULATED SILHOUETTE BIRDS (HAWKS & SWALLOWS/GULLS)
+      // =========================================================================
+      function drawBird(bird, t, settleFactor) {
+        // Continuous orbital thermal figure-8 drift with natural easing
+        const localT = t * (0.4 + 0.6 * settleFactor);
+        const x = bird.baseX + Math.sin(localT * bird.freqX * Math.PI * 2 + bird.phase) * bird.ampX;
+        const y = bird.baseY + Math.sin(localT * bird.freqY * Math.PI * 2 + bird.phase * 1.3) * bird.ampY;
+
+        // Instantaneous horizontal velocity determines facing direction & bank tilt
+        const vx = Math.cos(localT * bird.freqX * Math.PI * 2 + bird.phase) * bird.ampX * bird.freqX;
+        const vy = Math.cos(localT * bird.freqY * Math.PI * 2 + bird.phase * 1.3) * bird.ampY * bird.freqY;
+        const facing = vx >= 0 ? 1 : -1;
+        const bankAngle = clamp(vy * 0.018, -0.24, 0.24) * facing;
+
+        // Wing beat cycle: alternating active wingbeats and smooth thermal gliding
+        const cycle = (t * bird.flapFreq + bird.phase) % (Math.PI * 2);
+        const isGliding = Math.sin(t * 0.45 + bird.phase * 2.1) > (1 - bird.glideDuty * 2);
+        const rawFlap = isGliding
+          ? Math.sin(t * 1.6 + bird.phase) * 0.14
+          : Math.sin(cycle);
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(facing * bird.scale, bird.scale);
+        ctx.rotate(bankAngle);
+        ctx.fillStyle = '#000000';
+
+        if (bird.type === 'hawk') {
+          // Detailed silhouette raptor with fanned tail, hooked head, and primary feather tips
+          const wingY = rawFlap * 24;
+          const midY = rawFlap * 13;
+
+          // Body + Tail + Head
+          ctx.beginPath();
+          // Beak & head
+          ctx.moveTo(28, -2);
+          ctx.quadraticCurveTo(22, -6, 14, -4);
+          // Back to tail
+          ctx.lineTo(-16, -2);
+          // Fanned tail feathers
+          ctx.lineTo(-34, -8);
+          ctx.lineTo(-32, -2);
+          ctx.lineTo(-35, 2);
+          ctx.lineTo(-31, 6);
+          ctx.lineTo(-15, 3);
+          // Belly & chest
+          ctx.quadraticCurveTo(4, 7, 20, 2);
+          ctx.closePath();
+          ctx.fill();
+
+          // Near Wing (dynamic sweep & primary feather articulation)
+          ctx.beginPath();
+          ctx.moveTo(10, -2);
+          ctx.quadraticCurveTo(4, -14 - midY, -14, -28 - wingY);
+          // Primary feather notches at wingtip
+          ctx.lineTo(-22, -31 - wingY * 1.06);
+          ctx.lineTo(-19, -25 - wingY);
+          ctx.lineTo(-25, -26 - wingY * 1.03);
+          ctx.lineTo(-20, -20 - wingY * 0.92);
+          ctx.quadraticCurveTo(-8, -8 - midY * 0.5, -4, 0);
+          ctx.closePath();
+          ctx.fill();
+
+          // Far Wing (offset perspective)
+          const farWingY = rawFlap * 19;
+          ctx.beginPath();
+          ctx.moveTo(12, -3);
+          ctx.quadraticCurveTo(14, -14 - farWingY * 0.6, 4, -25 - farWingY);
+          ctx.lineTo(-3, -27 - farWingY * 1.05);
+          ctx.lineTo(0, -18 - farWingY * 0.8);
+          ctx.quadraticCurveTo(4, -8, 2, -2);
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          // Sleek V-winged gull / swift silhouette matching reference mid-left birds
+          const tipY = rawFlap * 18;
+          ctx.beginPath();
+          // Left swept wingtip
+          ctx.moveTo(-42, -10 - tipY);
+          ctx.quadraticCurveTo(-22, -16 - tipY * 0.55, -4, -3);
+          // Body crest
+          ctx.quadraticCurveTo(2, -6, 8, -2);
+          // Right swept wingtip
+          ctx.quadraticCurveTo(24, -15 - tipY * 0.55, 42, -9 - tipY);
+          ctx.quadraticCurveTo(23, -7 - tipY * 0.35, 6, 3);
+          // Tail taper
+          ctx.lineTo(0, 6);
+          ctx.lineTo(-6, 3);
+          ctx.quadraticCurveTo(-22, -7 - tipY * 0.35, -42, -10 - tipY);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. RIGHT-SIDE ARCHITECTURAL BUILDING, WINDOWS, BALCONIES & GECKOS
+      // =========================================================================
+      function drawBuildingAndGeckos(t, progress, settleFactor) {
+        const wallLeft = 514;
+        const wallW = W - wallLeft;
+
+        // Main solid pitch-black building mass on the right
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(wallLeft, 0, wallW, H);
+
+        // 4 White-framed barred windows on the right wall (matching reference layout)
+        const windowYs = [184, 446, 712, 982];
+        const winX = 572;
+        const winW = 84;
+        const winH = 72;
+
+        for (let i = 0; i < windowYs.length; i++) {
+          const wy = windowYs[i];
+          // Crisp white window interior backdrop
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(winX, wy, winW, winH);
+
+          // Black vertical window bars (4 panes)
+          ctx.fillStyle = '#000000';
+          const numBars = 3;
+          for (let b = 1; b <= numBars; b++) {
+            const bx = winX + (winW / (numBars + 1)) * b - 2.2;
+            ctx.fillRect(bx, wy + 4, 4.4, winH - 8);
+          }
+
+          // Top & bottom inner black sill bars for crisp architectural look
+          ctx.fillRect(winX + 4, wy + 4, winW - 8, 3.5);
+          ctx.fillRect(winX + 4, wy + winH - 7.5, winW - 8, 3.5);
+        }
+
+        // 4 Cantilevered Balconies on the left side of the building
+        const balcLeft = 360;
+        const balcW = wallLeft - balcLeft; // 154px
+        const railH = 104;
+        const slabH = 38;
+        const floorYs = [276, 542, 808, 1074]; // Top surface of each balcony floor
+
+        for (let f = 0; f < floorYs.length; f++) {
+          const fy = floorYs[f];
+          const railTop = fy - railH;
+
+          // Balcony floor slab + diagonal structural support bracket under slab
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(balcLeft, fy, balcW + 2, slabH);
+
+          ctx.beginPath();
+          ctx.moveTo(wallLeft, fy + slabH);
+          ctx.lineTo(wallLeft, fy + slabH + 42);
+          ctx.lineTo(wallLeft - 42, fy + slabH);
+          ctx.closePath();
+          ctx.fill();
+
+          // Horizontal top handrail & mid-rail
+          ctx.fillRect(balcLeft, railTop, balcW + 2, 6);
+          ctx.fillRect(balcLeft, railTop + 46, balcW + 2, 4.5);
+
+          // Vertical balusters
+          const posts = [balcLeft + 2, balcLeft + 38, balcLeft + 74, balcLeft + 110, balcLeft + 144];
+          for (let p = 0; p < posts.length; p++) {
+            ctx.fillRect(posts[p], railTop, 5, railH);
+          }
+        }
+
+        // Gecko 1: Ornate Charcoal Tribal Gecko between 1st & 2nd windows (y ~ 335)
+        drawGecko(
+          622 + Math.sin(t * 0.35) * 4,
+          336 - progress * 22,
+          -0.55 + Math.sin(t * 0.4) * 0.06,
+          1.12,
+          '#262626',
+          t * 1.4,
+          true
+        );
+
+        // Gecko 2: Bright Lime-Green Gecko crawling upward between 3rd & 4th windows (y ~ 880)
+        const greenClimb = (progress * 110) % 130;
+        drawGecko(
+          644 + Math.sin(t * 2.4) * 3.5,
+          910 - greenClimb * 0.65,
+          -Math.PI / 2 + Math.sin(t * 2.4) * 0.14,
+          0.74,
+          '#8CD61C',
+          t * 4.2,
+          false
+        );
+      }
+
+      function drawGecko(x, y, angle, scale, color, phase, ornate) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        ctx.scale(scale, scale);
+        ctx.fillStyle = color;
+        ctx.strokeStyle = color;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        const wave = Math.sin(phase);
+        const oppWave = -wave;
+
+        // S-curve undulating spine & curled tail
+        ctx.lineWidth = 7.5;
+        ctx.beginPath();
+        ctx.moveTo(22, 0); // Neck
+        ctx.quadraticCurveTo(6, wave * 5, -10, oppWave * 5); // Torso
+        ctx.quadraticCurveTo(-24, wave * 7, -36, -6 + oppWave * 6); // Tail base
+        ctx.bezierCurveTo(-48, -16 + wave * 5, -52, -2, -41, 4); // Curled tail tip
+        ctx.stroke();
+
+        // Gecko triangular head & snout
+        ctx.beginPath();
+        ctx.ellipse(29, wave * 1.5, 9.5, 6.5, wave * 0.12, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Four alternating gecko legs with splayed toes
+        const drawLeg = (lx, ly, dirY, stride) => {
+          const kneeX = lx + stride * 6;
+          const kneeY = ly + dirY * 11;
+          const footX = kneeX + stride * 5;
+          const footY = kneeY + dirY * 6;
+
+          ctx.lineWidth = 3.2;
+          ctx.beginPath();
+          ctx.moveTo(lx, ly);
+          ctx.lineTo(kneeX, kneeY);
+          ctx.lineTo(footX, footY);
+          ctx.stroke();
+
+          // Tiny gecko toes
+          ctx.lineWidth = 1.6;
+          for (let d = -1; d <= 1; d++) {
+            ctx.beginPath();
+            ctx.moveTo(footX, footY);
+            ctx.lineTo(footX + 4, footY + dirY * 3.5 + d * 2.2);
+            ctx.stroke();
+          }
+        };
+
+        drawLeg(14, -3, -1, wave);
+        drawLeg(14, 3, 1, oppWave);
+        drawLeg(-8, -3, -1, oppWave);
+        drawLeg(-8, 3, 1, wave);
+
+        // Subtle tribal cutouts if ornate gecko
+        if (ornate) {
+          ctx.fillStyle = '#000000';
+          ctx.beginPath();
+          ctx.arc(8, wave * 2, 2.2, 0, Math.PI * 2);
+          ctx.arc(-2, oppWave * 2, 2.4, 0, Math.PI * 2);
+          ctx.arc(-11, oppWave * 4, 2.0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. FOUR BALCONY CHARACTERS WITH REALISTIC PHYSICS & MOTION
+      // =========================================================================
+      function drawBalconyCharacters(t, settleFactor) {
+        ctx.fillStyle = '#000000';
+        ctx.strokeStyle = '#000000';
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // -----------------------------------------------------------------------
+        // BALCONY 1 (TOP, y=276): Wildlife Photographer on Tripod with Telephoto Lens
+        // -----------------------------------------------------------------------
+        {
+          const fy = 276;
+          const tripodX = 434;
+          const tripodHeadY = 148;
+
+          // Tripod legs planted firmly on balcony floor
+          ctx.lineWidth = 4.2;
+          ctx.beginPath();
+          ctx.moveTo(tripodX, tripodHeadY);
+          ctx.lineTo(392, fy);
+          ctx.moveTo(tripodX, tripodHeadY);
+          ctx.lineTo(432, fy);
+          ctx.moveTo(tripodX, tripodHeadY);
+          ctx.lineTo(458, fy);
+          ctx.stroke();
+
+          // Smooth panning pitch oscillation tracking soaring birds
+          const panAngle = Math.sin(t * 0.55) * 0.11 * settleFactor - 0.04;
+          const leanShift = Math.sin(t * 0.55) * 3.5 * settleFactor;
+
+          // Telephoto Camera & Long Lens Hood on Tripod Head
+          ctx.save();
+          ctx.translate(tripodX, tripodHeadY - 4);
+          ctx.rotate(panAngle);
+          // Camera body
+          ctx.fillRect(-6, -12, 24, 16);
+          // Viewfinder hump
+          ctx.fillRect(2, -16, 10, 5);
+          // Long telephoto barrel + lens hood
+          ctx.fillRect(-38, -10, 34, 11);
+          ctx.fillRect(-52, -12, 15, 15);
+          ctx.restore();
+
+          // Subtle optical lens glint every ~6 seconds when tracking hero bird
+          const glintCycle = (t % 6.0);
+          if (glintCycle > 2.4 && glintCycle < 2.85) {
+            const gAlpha = Math.sin(((glintCycle - 2.4) / 0.45) * Math.PI);
+            const gx = tripodX - 52 * Math.cos(panAngle);
+            const gy = tripodHeadY - 8 - 52 * Math.sin(panAngle);
+            ctx.save();
+            ctx.fillStyle = `rgba(255, 252, 220, ${gAlpha * 0.9})`;
+            ctx.beginPath();
+            ctx.arc(gx, gy, 5 + gAlpha * 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          // Photographer Silhouette Leaning into Viewfinder
+          const px = 472 + leanShift;
+          // Legs & Trousers
+          ctx.beginPath();
+          ctx.moveTo(px - 8, fy);
+          ctx.lineTo(px - 10, 212);
+          ctx.lineTo(px + 18, 212);
+          ctx.lineTo(px + 16, fy);
+          ctx.lineTo(px + 4, fy);
+          ctx.lineTo(px + 3, 228);
+          ctx.lineTo(px - 1, 228);
+          ctx.lineTo(px - 2, fy);
+          ctx.closePath();
+          ctx.fill();
+
+          // Hunched Torso leaning forward toward camera
+          ctx.beginPath();
+          ctx.moveTo(px - 10, 214);
+          ctx.quadraticCurveTo(px - 18, 174, px - 12, 146);
+          ctx.quadraticCurveTo(px + 4, 142, px + 22, 162);
+          ctx.quadraticCurveTo(px + 24, 190, px + 18, 214);
+          ctx.closePath();
+          ctx.fill();
+
+          // Head & Cap pressed against camera viewfinder
+          ctx.beginPath();
+          ctx.arc(px - 16, 138 + Math.sin(t * 0.55) * 1.5, 11.5, 0, Math.PI * 2);
+          ctx.fill();
+          // Cap visor
+          ctx.fillRect(px - 31, 133 + Math.sin(t * 0.55) * 1.5, 14, 4);
+
+          // Bent Arms holding telephoto barrel & camera grip
+          ctx.lineWidth = 7.5;
+          ctx.beginPath();
+          ctx.moveTo(px - 6, 156);
+          ctx.lineTo(tripodX - 10, tripodHeadY - 4);
+          ctx.stroke();
+        }
+
+        // -----------------------------------------------------------------------
+        // BALCONY 2 (2nd FLOOR, y=542): Two Conversing Standing Figures
+        // -----------------------------------------------------------------------
+        {
+          const fy = 542;
+          const nod1 = Math.sin(t * 1.6) * 0.08 * settleFactor;
+          const nod2 = Math.sin(t * 1.6 + 2.2) * 0.09 * settleFactor;
+          const sway1 = Math.sin(t * 0.7) * 2.0 * settleFactor;
+          const sway2 = Math.cos(t * 0.65) * 2.0 * settleFactor;
+
+          // Left Figure (standing slightly angled, gesturing while talking)
+          const x1 = 408 + sway1;
+          // Legs & heels
+          ctx.lineWidth = 5.5;
+          ctx.beginPath();
+          ctx.moveTo(x1 - 3, 488);
+          ctx.lineTo(x1 - 2, fy);
+          ctx.moveTo(x1 + 5, 488);
+          ctx.lineTo(x1 + 8, fy);
+          ctx.stroke();
+
+          // Skirt / Tunic silhouette
+          ctx.beginPath();
+          ctx.moveTo(x1 - 11, 444);
+          ctx.lineTo(x1 + 12, 444);
+          ctx.lineTo(x1 + 15, 494);
+          ctx.lineTo(x1 - 12, 492);
+          ctx.closePath();
+          ctx.fill();
+
+          // Upper torso
+          ctx.beginPath();
+          ctx.moveTo(x1 - 10, 446);
+          ctx.lineTo(x1 - 12, 412);
+          ctx.lineTo(x1 + 11, 412);
+          ctx.lineTo(x1 + 12, 446);
+          ctx.closePath();
+          ctx.fill();
+
+          // Head with hair bun & gentle conversational nod
+          ctx.save();
+          ctx.translate(x1, 400);
+          ctx.rotate(nod1);
+          ctx.beginPath();
+          ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+          ctx.arc(-4, -9, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          // Gesturing arm
+          const gestureAngle = Math.sin(t * 2.1) * 0.25 * settleFactor;
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(x1 + 9, 418);
+          ctx.lineTo(x1 + 18, 434);
+          ctx.lineTo(x1 + 26, 424 + Math.sin(gestureAngle) * 14);
+          ctx.stroke();
+
+          // Right Figure (leaning forward slightly, looking at phone/railing & nodding)
+          const x2 = 474 + sway2;
+          // Legs
+          ctx.lineWidth = 5.5;
+          ctx.beginPath();
+          ctx.moveTo(x2 - 5, 492);
+          ctx.lineTo(x2 - 6, fy);
+          ctx.moveTo(x2 + 6, 492);
+          ctx.lineTo(x2 + 7, fy);
+          ctx.stroke();
+
+          // Dress / Coat silhouette
+          ctx.beginPath();
+          ctx.moveTo(x2 - 12, 416);
+          ctx.lineTo(x2 + 12, 416);
+          ctx.lineTo(x2 + 17, 495);
+          ctx.lineTo(x2 - 16, 495);
+          ctx.closePath();
+          ctx.fill();
+
+          // Head tilted toward companion
+          ctx.save();
+          ctx.translate(x2 - 2, 404);
+          ctx.rotate(-0.14 + nod2);
+          ctx.beginPath();
+          ctx.arc(0, 0, 10, 0, Math.PI * 2);
+          ctx.arc(5, 2, 7.5, 0, Math.PI * 2); // Bob hair silhouette
+          ctx.fill();
+          ctx.restore();
+
+          // Arm resting on railing
+          ctx.lineWidth = 5.2;
+          ctx.beginPath();
+          ctx.moveTo(x2 - 9, 422);
+          ctx.lineTo(x2 - 20, 440);
+          ctx.lineTo(x2 - 12, 444);
+          ctx.stroke();
+        }
+
+        // -----------------------------------------------------------------------
+        // BALCONY 3 (3rd FLOOR, y=808): Youth Aiming Slingshot Skyward + Pebble Arc
+        // -----------------------------------------------------------------------
+        {
+          const fy = 808;
+          const bx = 432;
+
+          // Periodic 5.0s slingshot cycle: aim -> elastic pullback -> release -> recoil
+          const cycleT = (t % 5.0);
+          let pullAmount = 0;
+          let recoil = 0;
+          if (cycleT < 2.2) {
+            pullAmount = easeInOutSine(cycleT / 2.2);
+          } else if (cycleT < 2.45) {
+            // Snap release!
+            const rel = (cycleT - 2.2) / 0.25;
+            pullAmount = 1 - easeOutCubic(rel);
+            recoil = Math.sin(rel * Math.PI) * 0.12;
+          } else {
+            pullAmount = 0;
+          }
+
+          // Dynamic wide athletic stance legs
+          ctx.lineWidth = 8.5;
+          ctx.beginPath();
+          // Front left leg stepped forward
+          ctx.moveTo(bx - 4, 742);
+          ctx.lineTo(bx - 24, 774);
+          ctx.lineTo(bx - 38, fy - 2);
+          // Back right leg braced
+          ctx.moveTo(bx + 8, 742);
+          ctx.lineTo(bx + 22, 775);
+          ctx.lineTo(bx + 32, fy - 2);
+          ctx.stroke();
+
+          // Feet
+          ctx.beginPath();
+          ctx.ellipse(bx - 43, fy - 2, 10, 4, -0.1, 0, Math.PI * 2);
+          ctx.ellipse(bx + 37, fy - 2, 10, 4, 0.1, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Torso leaning back into shot
+          const torsoLean = -0.12 - pullAmount * 0.08 + recoil;
+          ctx.save();
+          ctx.translate(bx + 2, 744);
+          ctx.rotate(torsoLean);
+
+          ctx.beginPath();
+          ctx.moveTo(-13, 0);
+          ctx.lineTo(-14, -48);
+          ctx.lineTo(14, -48);
+          ctx.lineTo(13, 0);
+          ctx.closePath();
+          ctx.fill();
+
+          // Head & cap looking up-left along aim trajectory
+          ctx.beginPath();
+          ctx.arc(-2, -60, 11.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillRect(-18, -66, 15, 4);
+
+          // Extended Left Arm holding Y-fork Slingshot
+          const forkX = -46;
+          const forkY = -68;
+          ctx.lineWidth = 6.5;
+          ctx.beginPath();
+          ctx.moveTo(-10, -44);
+          ctx.lineTo(forkX, forkY);
+          ctx.stroke();
+
+          // Y-shaped Slingshot Fork
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.moveTo(forkX, forkY);
+          ctx.lineTo(forkX - 6, forkY - 14);
+          ctx.moveTo(forkX, forkY);
+          ctx.lineTo(forkX + 4, forkY - 12);
+          ctx.stroke();
+
+          // Right Draw Arm pulling elastic pouch back toward cheek
+          const pouchX = forkX + 8 + pullAmount * 28;
+          const pouchY = forkY - 6 + pullAmount * 14;
+          ctx.lineWidth = 6.5;
+          ctx.beginPath();
+          ctx.moveTo(10, -42);
+          ctx.lineTo(pouchX + 8, pouchY + 12);
+          ctx.lineTo(pouchX, pouchY);
+          ctx.stroke();
+
+          // Stretched Slingshot Elastic Bands
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(forkX - 6, forkY - 14);
+          ctx.lineTo(pouchX, pouchY);
+          ctx.lineTo(forkX + 4, forkY - 12);
+          ctx.stroke();
+
+          ctx.restore();
+
+          // Launched Pebble Arcing Gracefully into Sky after release (cycleT: 2.25s -> 4.2s)
+          if (cycleT >= 2.25 && cycleT <= 4.25) {
+            const flightT = (cycleT - 2.25) / 2.0;
+            const startX = 376;
+            const startY = 666;
+            const px = startX - flightT * 290;
+            const py = startY - flightT * 340 + 0.5 * 380 * flightT * flightT;
+            ctx.fillStyle = '#000000';
+            ctx.beginPath();
+            ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // -----------------------------------------------------------------------
+        // BALCONY 4 (BOTTOM, y=1074): Striding Photographer with Medium Lens
+        // -----------------------------------------------------------------------
+        {
+          const fy = 1074;
+          const stride = Math.sin(t * 0.75) * 6 * settleFactor;
+          const bx = 436 + stride * 0.6;
+
+          // Striding legs
+          ctx.lineWidth = 8.5;
+          ctx.beginPath();
+          // Front left leg
+          ctx.moveTo(bx - 4, 1004);
+          ctx.lineTo(bx - 22 - stride * 0.4, 1038);
+          ctx.lineTo(bx - 36 - stride * 0.6, fy - 2);
+          // Trailing right leg
+          ctx.moveTo(bx + 6, 1004);
+          ctx.lineTo(bx + 18 + stride * 0.3, 1040);
+          ctx.lineTo(bx + 28 + stride * 0.5, fy - 2);
+          ctx.stroke();
+
+          // Shoes
+          ctx.beginPath();
+          ctx.ellipse(bx - 41 - stride * 0.6, fy - 2, 10, 4, -0.15, 0, Math.PI * 2);
+          ctx.ellipse(bx + 23 + stride * 0.5, fy - 2, 10, 4, 0.1, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Torso & Shoulder Camera Bag
+          ctx.beginPath();
+          ctx.moveTo(bx - 12, 1006);
+          ctx.lineTo(bx - 13, 954);
+          ctx.lineTo(bx + 13, 954);
+          ctx.lineTo(bx + 12, 1006);
+          ctx.closePath();
+          ctx.fill();
+
+          // Cross-body camera bag at hip
+          ctx.fillRect(bx + 2, 984, 22, 16);
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(bx - 10, 956);
+          ctx.lineTo(bx + 12, 986);
+          ctx.stroke();
+
+          // Head with hair/cap silhouette
+          const aimTilt = Math.sin(t * 0.75) * 0.08;
+          ctx.save();
+          ctx.translate(bx - 2, 940);
+          ctx.rotate(aimTilt);
+          ctx.beginPath();
+          ctx.arc(0, 0, 11, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillRect(-13, -10, 22, 7);
+          ctx.restore();
+
+          // Raised Arms holding DSLR + Zoom Lens horizontally
+          ctx.save();
+          ctx.translate(bx - 10, 958);
+          ctx.rotate(aimTilt);
+          ctx.lineWidth = 6.5;
+          ctx.beginPath();
+          ctx.moveTo(4, 2);
+          ctx.lineTo(-14, 6);
+          ctx.lineTo(-22, -6);
+          ctx.stroke();
+
+          // Camera body + Zoom lens
+          ctx.fillRect(-26, -18, 16, 13);
+          ctx.fillRect(-22, -22, 8, 5);
+          ctx.fillRect(-48, -16, 22, 10);
+          ctx.fillRect(-53, -18, 6, 14);
+          ctx.restore();
+        }
+      }
+
+      // =========================================================================
+      // 8. FOREGROUND PALM TREES, PERCHED BIRD, MEADOW GRASS & GROUND PHOTOGRAPHERS
+      // =========================================================================
+      function drawPalmFrond(originX, originY, baseAngle, length, droop, leafletLen, sway) {
+        ctx.save();
+        ctx.translate(originX, originY);
+
+        const tipAngle = baseAngle + sway;
+        const cpX = Math.cos(tipAngle) * length * 0.52;
+        const cpY = Math.sin(tipAngle) * length * 0.52 - droop * 0.28;
+        const endX = Math.cos(tipAngle + droop * 0.45) * length;
+        const endY = Math.sin(tipAngle + droop * 0.45) * length + droop * 0.35;
+
+        // Main palm frond rachis stem
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(cpX, cpY, endX, endY);
+        ctx.stroke();
+
+        // Pinnate leaflets radiating along both sides of the curved frond
+        const steps = 28;
+        ctx.lineWidth = 1.9;
+        for (let i = 2; i <= steps; i++) {
+          const u = i / steps;
+          const invU = 1 - u;
+          const px = invU * invU * 0 + 2 * invU * u * cpX + u * u * endX;
+          const py = invU * invU * 0 + 2 * invU * u * cpY + u * u * endY;
+
+          // Tangent direction along frond curve
+          const tx = 2 * invU * cpX + 2 * u * (endX - cpX);
+          const ty = 2 * invU * cpY + 2 * u * (endY - cpY);
+          const tangAngle = Math.atan2(ty, tx);
+
+          // Taper leaflet length smoothly toward base and tip
+          const envelope = Math.sin(u * Math.PI);
+          const lLen = leafletLen * (0.28 + 0.82 * envelope);
+
+          // Upper & lower drooping pinnate leaflets
+          for (const side of [-1, 1]) {
+            const leafAngle = tangAngle + side * 0.92 + 0.25;
+            const lx = px + Math.cos(leafAngle) * lLen;
+            const ly = py + Math.sin(leafAngle) * lLen + lLen * 0.22;
+
+            ctx.beginPath();
+            ctx.moveTo(px, py);
+            ctx.quadraticCurveTo(
+              (px + lx) * 0.5,
+              (py + ly) * 0.5 - 3,
+              lx,
+              ly
+            );
+            ctx.stroke();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      function drawForegroundFloraAndPeople(t, settleFactor) {
+        ctx.fillStyle = '#000000';
+        ctx.strokeStyle = '#000000';
+
+        // Coastal breeze harmonic function
+        const windMain = Math.sin(t * 0.85) * 0.055 * settleFactor;
+        const windGust = Math.sin(t * 2.1 + 0.8) * 0.024 * settleFactor;
+
+        // -----------------------------------------------------------------------
+        // 1. TALL LEFT PALM TREE (Crown near x=36, y=585)
+        // -----------------------------------------------------------------------
+        const crown1X = 36 + Math.sin(t * 0.85) * 5 * settleFactor;
+        const crown1Y = 586;
+
+        // Curved tapering palm trunk from ground (x=142, y=1280) up to crown1
+        ctx.beginPath();
+        ctx.moveTo(126, H);
+        ctx.quadraticCurveTo(106, 920, crown1X - 7, crown1Y);
+        ctx.lineTo(crown1X + 8, crown1Y);
+        ctx.quadraticCurveTo(126, 920, 152, H);
+        ctx.closePath();
+        ctx.fill();
+
+        // Multi-layered radiating fronds on Left Palm
+        const leftFronds = [
+          { ang: -1.42, len: 145, droop: 0.35, leaf: 38, phase: 0.0 },
+          { ang: -1.05, len: 175, droop: 0.45, leaf: 44, phase: 0.4 },
+          { ang: -0.62, len: 205, droop: 0.55, leaf: 48, phase: 0.8 },
+          { ang: -0.22, len: 225, droop: 0.65, leaf: 52, phase: 1.2 },
+          { ang: 0.18, len: 220, droop: 0.72, leaf: 50, phase: 1.6 },
+          { ang: 0.58, len: 195, droop: 0.78, leaf: 46, phase: 2.0 },
+          { ang: 1.02, len: 170, droop: 0.82, leaf: 42, phase: 2.4 },
+          { ang: 1.48, len: 150, droop: 0.85, leaf: 38, phase: 2.8 },
+          { ang: 2.05, len: 135, droop: 0.70, leaf: 36, phase: 3.2 }
+        ];
+
+        for (let i = 0; i < leftFronds.length; i++) {
+          const f = leftFronds[i];
+          const fSway = windMain + Math.sin(t * 1.9 + f.phase) * 0.032 * settleFactor;
+          drawPalmFrond(crown1X, crown1Y, f.ang, f.len, f.droop, f.leaf, fSway);
+        }
+
+        // Small Perched Bird on top-most upright frond of Left Palm (x ~ 32, y ~ 495)
+        {
+          const bx = crown1X - 4 + Math.sin(t * 0.85) * 7 * settleFactor;
+          const by = 496 + Math.cos(t * 1.9) * 2;
+          const tailWag = Math.sin(t * 3.4) * 0.14 * settleFactor;
+
+          ctx.save();
+          ctx.translate(bx, by);
+          ctx.rotate(tailWag);
+          // Bird body
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 10, 6.5, -0.35, 0, Math.PI * 2);
+          ctx.fill();
+          // Head & beak looking right
+          ctx.beginPath();
+          ctx.arc(8, -7, 5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.moveTo(12, -8);
+          ctx.lineTo(18, -6);
+          ctx.lineTo(12, -5);
+          ctx.closePath();
+          ctx.fill();
+          // Tail
+          ctx.beginPath();
+          ctx.moveTo(-7, 3);
+          ctx.lineTo(-18, 12);
+          ctx.lineTo(-13, 14);
+          ctx.lineTo(-4, 5);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // -----------------------------------------------------------------------
+        // 2. LOWER-CENTER PALM TREE (Crown near x=228, y=876)
+        // -----------------------------------------------------------------------
+        const crown2X = 228 + Math.sin(t * 0.85 + 0.6) * 6 * settleFactor;
+        const crown2Y = 876;
+
+        // Curved palm trunk rising from lower-left (x=136, y=1280) to crown2
+        ctx.beginPath();
+        ctx.moveTo(128, H);
+        ctx.quadraticCurveTo(156, 1050, crown2X - 6, crown2Y);
+        ctx.lineTo(crown2X + 7, crown2Y);
+        ctx.quadraticCurveTo(174, 1050, 150, H);
+        ctx.closePath();
+        ctx.fill();
+
+        const rightFronds = [
+          { ang: -2.45, len: 145, droop: 0.45, leaf: 38, phase: 0.3 },
+          { ang: -1.95, len: 165, droop: 0.40, leaf: 42, phase: 0.7 },
+          { ang: -1.42, len: 175, droop: 0.35, leaf: 44, phase: 1.1 },
+          { ang: -0.92, len: 185, droop: 0.42, leaf: 45, phase: 1.5 },
+          { ang: -0.45, len: 195, droop: 0.55, leaf: 46, phase: 1.9 },
+          { ang: 0.02, len: 190, droop: 0.68, leaf: 44, phase: 2.3 },
+          { ang: 0.52, len: 170, droop: 0.76, leaf: 40, phase: 2.7 },
+          { ang: 1.05, len: 148, droop: 0.80, leaf: 36, phase: 3.1 },
+          { ang: 2.65, len: 145, droop: 0.65, leaf: 38, phase: 3.5 },
+          { ang: 2.15, len: 155, droop: 0.75, leaf: 40, phase: 3.9 }
+        ];
+
+        for (let i = 0; i < rightFronds.length; i++) {
+          const f = rightFronds[i];
+          const fSway = windMain * 1.15 + Math.sin(t * 2.1 + f.phase) * 0.036 * settleFactor;
+          drawPalmFrond(crown2X, crown2Y, f.ang, f.len, f.droop, f.leaf, fSway);
+        }
+
+        // -----------------------------------------------------------------------
+        // 3. FOREGROUND GROUND-LEVEL PHOTOGRAPHERS & WILD MEADOW GRASS (y: 1120 - 1280)
+        // -----------------------------------------------------------------------
+        // Left Ground Photographer / Spotter near palm base (x ~ 166, y ~ 1180)
+        {
+          const gx = 166 + Math.sin(t * 0.5) * 2.5 * settleFactor;
+          const gy = 1235;
+          // Torso & legs
+          ctx.beginPath();
+          ctx.moveTo(gx - 12, gy);
+          ctx.lineTo(gx - 8, gy - 82);
+          ctx.lineTo(gx + 10, gy - 82);
+          ctx.lineTo(gx + 14, gy);
+          ctx.closePath();
+          ctx.fill();
+
+          // Head & ponytail/bun
+          ctx.beginPath();
+          ctx.arc(gx + 2, gy - 94, 9.5, 0, Math.PI * 2);
+          ctx.arc(gx - 6, gy - 101, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Raised arms holding camera angled upward toward sky
+          ctx.lineWidth = 5.5;
+          ctx.beginPath();
+          ctx.moveTo(gx + 6, gy - 76);
+          ctx.lineTo(gx + 20, gy - 90);
+          ctx.stroke();
+          ctx.fillRect(gx + 16, gy - 98, 12, 10);
+        }
+
+        // Right Kneeling Field Photographer with Telephoto Camera & Flash (x ~ 326, y ~ 1235)
+        {
+          const kx = 326;
+          const ky = 1242;
+          const aimPitch = Math.sin(t * 0.65 + 1.1) * 0.09 * settleFactor;
+
+          // Kneeling legs & crouched torso
+          ctx.beginPath();
+          ctx.moveTo(kx - 16, ky + 38);
+          ctx.lineTo(kx - 12, ky - 14);
+          ctx.quadraticCurveTo(kx - 22, ky - 46, kx - 10, ky - 66);
+          ctx.quadraticCurveTo(kx + 8, ky - 66, kx + 22, ky - 36);
+          ctx.quadraticCurveTo(kx + 32, ky - 8, kx + 38, ky + 38);
+          ctx.closePath();
+          ctx.fill();
+
+          // Head with top bun
+          ctx.save();
+          ctx.translate(kx - 8, ky - 78);
+          ctx.rotate(aimPitch);
+          ctx.beginPath();
+          ctx.arc(0, 0, 11, 0, Math.PI * 2);
+          ctx.arc(4, -12, 6.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          // Camera + Speedlight Flash + Lens aimed left toward palm birds
+          ctx.save();
+          ctx.translate(kx - 18, ky - 64);
+          ctx.rotate(aimPitch);
+          // Camera body
+          ctx.fillRect(-20, -8, 18, 14);
+          // Top flash unit
+          ctx.fillRect(-16, -22, 9, 14);
+          // Telephoto lens pointing left
+          ctx.fillRect(-44, -6, 24, 10);
+          // Supporting arms
+          ctx.lineWidth = 6;
+          ctx.beginPath();
+          ctx.moveTo(8, 6);
+          ctx.lineTo(-14, 6);
+          ctx.lineTo(-30, 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Solid ground base strip at bottom left (x: 0 to 514)
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 1236, 516, 44);
+
+        // Dense Foreground Meadow Grass Blades swaying in traveling wind waves
+        for (let i = 0; i < grassBlades.length; i++) {
+          const g = grassBlades[i];
+          const travelingWave = Math.sin(t * 2.2 - g.x * 0.018 + g.phase) * 11 * g.stiffness * settleFactor;
+          const tipX = g.x + g.lean + travelingWave;
+          const tipY = 1240 - g.h;
+          const cpX = g.x + (g.lean + travelingWave) * 0.42;
+          const cpY = 1240 - g.h * 0.52;
+
+          ctx.beginPath();
+          ctx.moveTo(g.x - g.width * 0.5, 1242);
+          ctx.quadraticCurveTo(cpX - g.width * 0.25, cpY, tipX, tipY);
+          ctx.quadraticCurveTo(cpX + g.width * 0.25, cpY, g.x + g.width * 0.5, 1242);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      // =========================================================================
+      // 9. MINIMAL MOTION GRAPHICS TYPOGRAPHY & TOP PROGRESS BAR + TIMER HUD
+      // =========================================================================
+      function drawHUDAndMotionTypography(t, progress) {
+        // Subtle editorial golden-hour title badge in upper-center safe space (fades in smoothly, unobtrusive)
+        const titleFadeIn = easeOutCubic(clamp((t - 0.5) / 1.5, 0, 1));
+        const titleFadeOut = 1 - easeInOutSine(clamp((t - 57.5) / 2.2, 0, 1));
+        const titleAlpha = titleFadeIn * titleFadeOut;
+
+        if (titleAlpha > 0.005) {
+          ctx.save();
+          ctx.globalAlpha = titleAlpha * 0.85;
+          ctx.fillStyle = '#000000';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+
+          // Subtle kinetic line accent
+          const lineW = 36 * titleFadeIn;
+          ctx.fillRect(28, 38, lineW, 2.5);
+
+          ctx.font = '700 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+          ctx.letterSpacing = '2.5px';
+          ctx.fillText('GOLDEN HOUR', 28, 48);
+          ctx.restore();
+        }
+
+        // Fixed Top Progress Bar (y = 0, h = 6px across full 720px width)
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+        ctx.fillRect(0, 0, W, 6);
+
+        const fillW = W * clamp(progress, 0, 1);
+        ctx.fillStyle = '#F6DF0E';
+        ctx.fillRect(0, 0, fillW, 6);
+
+        // Crisp leading highlight cap on progress bar
+        if (progress > 0.002 && progress < 0.999) {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(fillW - 3, 0, 3, 6);
+        }
+
+        // Synchronized Running Timer (`00:00 / 01:00` -> `01:00 / 01:00`)
+        const timerStr = formatTimer(t);
+        ctx.save();
+        ctx.font = '700 17px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'top';
+
+        // Clean high-contrast silhouette pill-free text with crisp subtle shadow for legibility
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+        ctx.fillText(timerStr, W - 21, 17);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText(timerStr, W - 22, 16);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 10. MASTER 24 FPS FRAME RENDERER & ACCUMULATOR CLOCK (EXACT 60.0s)
+      // =========================================================================
+      function renderFrame(frameIndex) {
+        const clampedFrame = clamp(frameIndex, 0, TOTAL_FRAMES);
+        const t = clampedFrame / TARGET_FPS; // Exact discrete 24fps timestamp (0.000s to 60.000s)
+        const progress = clampedFrame / TOTAL_FRAMES; // 0.0 to 1.0
+
+        // Natural physics settle envelope in the final 2.5 seconds (57.5s -> 60.0s)
+        const settleFactor = 1 - 0.65 * easeInOutSine(clamp((t - 57.5) / 2.5, 0, 1));
+
+        // 1. Sky gradient & rotating golden sun
+        drawSkyAndSun(t, progress, settleFactor);
+
+        // 2. Far & Sun-crossing birds (behind building & foreground palms)
+        for (let i = 0; i < birds.length; i++) {
+          if (birds[i].layer === 'far' || birds[i].layer === 'sun') {
+            drawBird(birds[i], t, settleFactor);
+          }
+        }
+
+        // 3. Right-side black building, white barred windows, balconies & geckos
+        drawBuildingAndGeckos(t, progress, settleFactor);
+
+        // 4. Four balcony characters with realistic camera panning, slingshot & gestures
+        drawBalconyCharacters(t, settleFactor);
+
+        // 5. Mid-ground soaring birds
+        for (let i = 0; i < birds.length; i++) {
+          if (birds[i].layer === 'mid') {
+            drawBird(birds[i], t, settleFactor);
+          }
+        }
+
+        // 6. Foreground swaying coconut palms, perched bird, meadow grass & ground photographers
+        drawForegroundFloraAndPeople(t, settleFactor);
+
+        // 7. Foreground swooping hawk
+        for (let i = 0; i < birds.length; i++) {
+          if (birds[i].layer === 'fg') {
+            drawBird(birds[i], t, settleFactor);
+          }
+        }
+
+        // 8. Top fixed progress bar, 00:00 / 01:00 timer & minimal motion graphic accent
+        drawHUDAndMotionTypography(t, progress);
+      }
+
+      // Locked 24 FPS playback engine synchronized strictly to 60.0 seconds (1,440 frames)
+      let startTime = null;
+      let currentFrame = -1;
+
+      function loop(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+
+        const elapsedMs = now - startTime;
+        const targetFrame = Math.min(TOTAL_FRAMES, Math.floor(elapsedMs / FRAME_MS));
+
+        if (targetFrame > currentFrame) {
+          currentFrame = targetFrame;
+          renderFrame(currentFrame);
+        }
+
+        if (currentFrame < TOTAL_FRAMES) {
+          requestAnimationFrame(loop);
+        }
+      }
+
+      window.addEventListener('load', function () {
+        currentFrame = 0;
+        renderFrame(0);
+        requestAnimationFrame(loop);
+      });
+    })();
+  </script>
+</body>
+</html>

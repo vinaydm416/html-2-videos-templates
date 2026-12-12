@@ -1,0 +1,894 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Golden Hour Rice Paddy — 60s Visual Preview</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000000;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    canvas {
+      display: block;
+      background: #000000;
+      max-width: 100vw;
+      max-height: 100vh;
+      object-fit: contain;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const canvas = document.getElementById("stage");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      // Exact 9:16 vertical 720p logical resolution
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      canvas.width = WIDTH;
+      canvas.height = HEIGHT;
+
+      // Locked 24 FPS & exact 60.00-second duration (1440 frames)
+      const FPS = 24;
+      const FRAME_INTERVAL = 1000 / FPS;
+      const TOTAL_SECONDS = 60.0;
+      const TOTAL_FRAMES = FPS * TOTAL_SECONDS;
+
+      // Horizon & dike composition anchors
+      const DIKE_Y = 930;
+
+      // Deterministic math & easing utilities
+      const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const smoothstep = (e0, e1, x) => {
+        const t = clamp01((x - e0) / (e1 - e0));
+        return t * t * (3 - 2 * t);
+      };
+      const easeInOutCubic = (t) => {
+        const x = clamp01(t);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      };
+      const easeOutCubic = (t) => {
+        const x = clamp01(t);
+        return 1 - Math.pow(1 - x, 3);
+      };
+
+      function hexToRgb(hex) {
+        const clean = hex.replace("#", "");
+        const num = parseInt(clean, 16);
+        return {
+          r: (num >> 16) & 255,
+          g: (num >> 8) & 255,
+          b: num & 255
+        };
+      }
+
+      function lerpColor(hexA, hexB, t) {
+        const a = hexToRgb(hexA);
+        const b = hexToRgb(hexB);
+        const k = clamp01(t);
+        const r = Math.round(lerp(a.r, b.r, k));
+        const g = Math.round(lerp(a.g, b.g, k));
+        const bl = Math.round(lerp(a.b, b.b, k));
+        return `rgb(${r}, ${g}, ${bl})`;
+      }
+
+      // -----------------------------------------------------------------------
+      // SKY, CELESTIAL SUN DISK & GEOMETRIC CLOUD BANDS
+      // -----------------------------------------------------------------------
+      function renderSkyAndSun(t, P) {
+        const arc = easeInOutCubic(t / TOTAL_SECONDS);
+
+        // Warm peach -> golden amber -> deep terracotta sunset sky gradient
+        const topCol = lerpColor("#DF974F", "#C86D36", arc);
+        const midUpperCol = lerpColor("#F2B87A", "#E68D47", arc);
+        const midLowerCol = lerpColor("#FCE1BE", "#F7BE84", arc);
+        const horizonCol = lerpColor("#FDECD5", "#F9C992", arc);
+
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, DIKE_Y);
+        skyGrad.addColorStop(0.0, topCol);
+        skyGrad.addColorStop(0.36, midUpperCol);
+        skyGrad.addColorStop(0.72, midLowerCol);
+        skyGrad.addColorStop(1.0, horizonCol);
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, WIDTH, DIKE_Y + 4);
+
+        // Minimalist flat-vector horizontal cloud bands drifting smoothly across upper sky
+        const cloudShift = t * 2.4;
+        ctx.fillStyle = `rgba(255, 224, 184, ${(0.28 - arc * 0.06).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(-80 + (cloudShift % 220), 210);
+        ctx.lineTo(540 + (cloudShift % 220), 210);
+        ctx.lineTo(510 + (cloudShift % 220), 226);
+        ctx.lineTo(660 + (cloudShift % 220), 226);
+        ctx.lineTo(635 + (cloudShift % 220), 240);
+        ctx.lineTo(-80 + (cloudShift % 220), 240);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = `rgba(255, 232, 198, ${(0.22 - arc * 0.05).toFixed(3)})`;
+        const cloudShift2 = t * 1.5;
+        ctx.beginPath();
+        ctx.moveTo(220 - (cloudShift2 % 180), 332);
+        ctx.lineTo(790 - (cloudShift2 % 180), 332);
+        ctx.lineTo(790 - (cloudShift2 % 180), 350);
+        ctx.lineTo(255 - (cloudShift2 % 180), 350);
+        ctx.closePath();
+        ctx.fill();
+
+        // Giant luminous sun disk slowly descending toward the mountain ridge
+        const sunX = 364 + P.camX * 0.25;
+        const sunY = lerp(742, 818, arc) + P.camY * 0.25;
+        const sunR = 178 + Math.sin(t * 0.35) * 2.0;
+
+        // Soft warm celestial halo
+        const haloR = sunR * (1.72 + Math.sin(t * 0.42) * 0.04);
+        const sunHalo = ctx.createRadialGradient(sunX, sunY, sunR * 0.85, sunX, sunY, haloR);
+        sunHalo.addColorStop(0.0, "rgba(255, 250, 236, 0.58)");
+        sunHalo.addColorStop(0.45, "rgba(255, 224, 174, 0.22)");
+        sunHalo.addColorStop(1.0, "rgba(255, 206, 148, 0.0)");
+        ctx.fillStyle = sunHalo;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, haloR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp radiant white-cream sun core
+        const coreGrad = ctx.createLinearGradient(sunX, sunY - sunR, sunX, sunY + sunR * 0.6);
+        coreGrad.addColorStop(0.0, "#FFFDF8");
+        coreGrad.addColorStop(0.75, "#FFF7E6");
+        coreGrad.addColorStop(1.0, "#FFE9C4");
+        ctx.fillStyle = coreGrad;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
+        ctx.fill();
+
+        return { sunX, sunY, sunR, arc };
+      }
+
+      // -----------------------------------------------------------------------
+      // SOARING FLOCK OF WHITE BIRDS ABOVE THE SUN
+      // -----------------------------------------------------------------------
+      const birdFlock = [
+        { dx: -95, dy: -22, scale: 0.72, freq: 3.6, phase: 0.0, liftAmp: 4.5 },
+        { dx: -46, dy: -6, scale: 0.90, freq: 3.3, phase: 1.1, liftAmp: 5.5 },
+        { dx: 4, dy: -36, scale: 1.05, freq: 3.1, phase: 2.2, liftAmp: 6.2 },
+        { dx: 42, dy: -10, scale: 1.15, freq: 2.9, phase: 0.7, liftAmp: 6.8 },
+        { dx: 102, dy: -28, scale: 0.68, freq: 3.8, phase: 1.8, liftAmp: 4.0 }
+      ];
+
+      function renderBirds(t, sun) {
+        // Gentle continuous glide across the upper sun arc
+        const glideX = ((t * 5.2 + 120) % 440) - 180;
+        const baseX = sun.sunX + glideX * 0.55;
+        const baseY = sun.sunY - sun.sunR - 36 - Math.sin(t * 0.22) * 12;
+
+        ctx.save();
+        ctx.fillStyle = "#FFFDF9";
+
+        for (let i = 0; i < birdFlock.length; i++) {
+          const b = birdFlock[i];
+          const bx = baseX + b.dx + Math.sin(t * 0.4 + b.phase) * 8;
+          const by = baseY + b.dy + Math.cos(t * 0.55 + b.phase) * b.liftAmp;
+          const flap = Math.sin(t * b.freq + b.phase);
+          const wingTipY = -9 * flap;
+          const midWingY = -5.5 * (0.4 + 0.6 * flap);
+
+          ctx.save();
+          ctx.translate(bx, by);
+          ctx.scale(b.scale, b.scale);
+
+          // Crisp articulated gull/egret wing silhouette
+          ctx.beginPath();
+          ctx.moveTo(0, 1.5);
+          ctx.quadraticCurveTo(-7, midWingY - 2, -16, wingTipY);
+          ctx.quadraticCurveTo(-8, midWingY + 1.5, 0, 3.8);
+          ctx.quadraticCurveTo(8, midWingY + 1.5, 16, wingTipY);
+          ctx.quadraticCurveTo(7, midWingY - 2, 0, 1.5);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // LAYERED AMBER/OCHRE MOUNTAINS & DISTANT GOLDEN PALMS
+      // -----------------------------------------------------------------------
+      function drawPalmTree(x, baseY, height, lean, windAngle, color, frondCount) {
+        ctx.save();
+        const topX = x + lean + Math.sin(windAngle) * (height * 0.055);
+        const topY = baseY - height;
+        const ctrlX = x + lean * 0.35 + Math.sin(windAngle - 0.3) * (height * 0.025);
+        const ctrlY = baseY - height * 0.52;
+
+        // Tapered curved trunk
+        const baseHalfW = Math.max(2.6, height * 0.032);
+        const topHalfW = Math.max(1.2, height * 0.013);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(x - baseHalfW, baseY);
+        ctx.quadraticCurveTo(ctrlX - baseHalfW * 0.65, ctrlY, topX - topHalfW, topY);
+        ctx.lineTo(topX + topHalfW, topY);
+        ctx.quadraticCurveTo(ctrlX + baseHalfW * 0.65, ctrlY, x + baseHalfW, baseY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Articulated palm fronds radiating from crown with organic wind phase lag
+        const count = frondCount || 7;
+        const angles = [-2.55, -2.05, -1.52, -0.95, -0.45, 0.12, 0.65];
+        const lengths = [0.36, 0.43, 0.40, 0.42, 0.44, 0.37, 0.31];
+
+        for (let i = 0; i < count; i++) {
+          const baseAng = angles[i % angles.length];
+          const frondLen = height * lengths[i % lengths.length];
+          const sway = Math.sin(windAngle + i * 0.55) * 0.085;
+          const ang = baseAng + sway;
+
+          const tipX = topX + Math.cos(ang) * frondLen;
+          const tipY = topY + Math.sin(ang) * frondLen + frondLen * 0.24;
+          const midX = (topX + tipX) * 0.5;
+          const midY = (topY + tipY) * 0.5 - frondLen * 0.16;
+
+          ctx.beginPath();
+          ctx.moveTo(topX, topY);
+          ctx.quadraticCurveTo(midX, midY - frondLen * 0.09, tipX, tipY);
+          ctx.quadraticCurveTo(midX, midY + frondLen * 0.12, topX, topY);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      function renderMountainsAndDistantTrees(t, P, arc) {
+        const farShift = P.camX * 0.35;
+        const midShift = P.camX * 0.65;
+
+        // 1. Distant Golden-Peach Mountain Ridge (soft atmospheric silhouette)
+        ctx.fillStyle = lerpColor("#F3AE62", "#E28A42", arc);
+        ctx.beginPath();
+        ctx.moveTo(-40, DIKE_Y);
+        ctx.lineTo(-40 + farShift, 684);
+        ctx.lineTo(35 + farShift, 636);
+        ctx.lineTo(132 + farShift, 694);
+        ctx.lineTo(228 + farShift, 758);
+        ctx.lineTo(345 + farShift, 766);
+        ctx.lineTo(445 + farShift, 742);
+        ctx.lineTo(568 + farShift, 720);
+        ctx.lineTo(680 + farShift, 682);
+        ctx.lineTo(WIDTH + 40, 668);
+        ctx.lineTo(WIDTH + 40, DIKE_Y);
+        ctx.closePath();
+        ctx.fill();
+
+        // 2. Midground Warm Amber-Ochre Jagged Mountain Range (overlapping lower sun)
+        ctx.fillStyle = lerpColor("#EA953E", "#D4732A", arc);
+        ctx.beginPath();
+        ctx.moveTo(-40, DIKE_Y);
+        ctx.lineTo(-40 + midShift, 724);
+        ctx.lineTo(24 + midShift, 692);
+        ctx.lineTo(95 + midShift, 748);
+        ctx.lineTo(164 + midShift, 792);
+        ctx.lineTo(298 + midShift, 796);
+        ctx.lineTo(366 + midShift, 738);
+        ctx.lineTo(432 + midShift, 782);
+        ctx.lineTo(525 + midShift, 764);
+        ctx.lineTo(618 + midShift, 732);
+        ctx.lineTo(745 + midShift, 748);
+        ctx.lineTo(WIDTH + 40, DIKE_Y);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle sunlit ridge facet highlight on central peak
+        ctx.fillStyle = lerpColor("#F6B464", "#E68F42", arc);
+        ctx.beginPath();
+        ctx.moveTo(366 + midShift, 738);
+        ctx.lineTo(342 + midShift, 796);
+        ctx.lineTo(395 + midShift, 796);
+        ctx.closePath();
+        ctx.fill();
+
+        // 3. Distant Golden Palm Trees on Right Ridge (matching reference)
+        const distantPalmCol = lerpColor("#E48C35", "#CC6B25", arc);
+        const wind = t * 1.15;
+        drawPalmTree(556 + midShift, 784, 72, -6, wind + 0.6, distantPalmCol, 6);
+        drawPalmTree(578 + midShift, 792, 54, 7, wind + 1.4, distantPalmCol, 6);
+      }
+
+      // -----------------------------------------------------------------------
+      // FOREGROUND SILHOUETTE FOLIAGE (PALM TREES, PINES & BROADLEAF TREES)
+      // -----------------------------------------------------------------------
+      function drawPineTree(x, baseY, height, width, windOffset, color) {
+        ctx.save();
+        ctx.fillStyle = color;
+        const tiers = 5;
+        for (let i = 0; i < tiers; i++) {
+          const frac = i / tiers;
+          const tierBotY = baseY - height * (0.14 + frac * 0.68);
+          const tierTopY = tierBotY - height * 0.28;
+          const tierHalfW = width * 0.5 * (1.0 - frac * 0.58);
+          const sway = windOffset * (0.25 + frac * 0.75);
+
+          ctx.beginPath();
+          ctx.moveTo(x + sway, tierTopY);
+          ctx.lineTo(x - tierHalfW + sway * 0.6, tierBotY);
+          ctx.lineTo(x + tierHalfW + sway * 0.6, tierBotY);
+          ctx.closePath();
+          ctx.fill();
+        }
+        // Trunk base
+        ctx.fillRect(x - width * 0.05, baseY - height * 0.16, width * 0.1, height * 0.16);
+        ctx.restore();
+      }
+
+      function drawBroadleafTree(x, baseY, height, crownW, windOffset, color) {
+        ctx.save();
+        ctx.fillStyle = color;
+
+        // Trunk & main forked branches
+        ctx.strokeStyle = color;
+        ctx.lineWidth = Math.max(3, height * 0.032);
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x, baseY);
+        ctx.quadraticCurveTo(x - 3, baseY - height * 0.45, x + windOffset * 0.4, baseY - height * 0.75);
+        ctx.stroke();
+
+        // Layered organic foliage clusters
+        const cy = baseY - height * 0.74;
+        const cx = x + windOffset * 0.75;
+        ctx.beginPath();
+        ctx.arc(cx - crownW * 0.28, cy + 4, crownW * 0.26, 0, Math.PI * 2);
+        ctx.arc(cx + crownW * 0.26, cy + 6, crownW * 0.24, 0, Math.PI * 2);
+        ctx.arc(cx, cy - crownW * 0.12, crownW * 0.30, 0, Math.PI * 2);
+        ctx.arc(cx - crownW * 0.12, cy + crownW * 0.08, crownW * 0.25, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      function renderBankFoliage(t, P, isReflection) {
+        const fgShift = P.camX * 1.0;
+        const wind = t * 1.35;
+        const darkSilhouette = isReflection ? "rgba(58, 28, 14, 0.42)" : "#3C1F12";
+        const midSilhouette = isReflection ? "rgba(86, 44, 22, 0.32)" : "#5A311B";
+
+        // Soft distant hillside foliage mound on right bank
+        ctx.fillStyle = midSilhouette;
+        ctx.beginPath();
+        ctx.moveTo(540 + fgShift, DIKE_Y);
+        ctx.quadraticCurveTo(615 + fgShift, 875, WIDTH + 30, 862);
+        ctx.lineTo(WIDTH + 30, DIKE_Y);
+        ctx.closePath();
+        ctx.fill();
+
+        // Left Bank Forest Cluster (matching reference composition)
+        drawPineTree(14 + fgShift, DIKE_Y, 152, 62, Math.sin(wind) * 3.0, darkSilhouette);
+        drawBroadleafTree(48 + fgShift, DIKE_Y, 178, 76, Math.sin(wind + 0.5) * 3.5, midSilhouette);
+        drawPalmTree(74 + fgShift, DIKE_Y, 156, -12, wind + 0.3, darkSilhouette, 7);
+        drawBroadleafTree(106 + fgShift, DIKE_Y, 118, 56, Math.sin(wind + 1.1) * 2.5, darkSilhouette);
+        drawPineTree(138 + fgShift, DIKE_Y, 144, 52, Math.sin(wind + 1.6) * 2.8, midSilhouette);
+
+        // Tall Hero Left Palm Tree framing the sun
+        drawPalmTree(166 + fgShift, DIKE_Y, 248, 14, wind, darkSilhouette, 7);
+
+        // Broadleaf tree immediately right of hero left palm
+        drawBroadleafTree(212 + fgShift, DIKE_Y, 154, 58, Math.sin(wind + 0.8) * 3.0, midSilhouette);
+
+        // Center-Right Palm Tree leaning over the dike behind the farmer
+        drawPalmTree(492 + fgShift, DIKE_Y, 204, -22, wind + 0.9, darkSilhouette, 7);
+        drawPineTree(528 + fgShift, DIKE_Y, 96, 36, Math.sin(wind + 1.4) * 2.0, darkSilhouette);
+
+        // Right Bank Pine & Tall Palm Cluster
+        drawPineTree(576 + fgShift, DIKE_Y, 128, 48, Math.sin(wind + 0.4) * 2.4, midSilhouette);
+        drawPineTree(616 + fgShift, DIKE_Y, 172, 64, Math.sin(wind + 1.0) * 3.2, midSilhouette);
+        drawPalmTree(668 + fgShift, DIKE_Y, 246, -10, wind + 0.45, darkSilhouette, 7);
+        drawPalmTree(696 + fgShift, DIKE_Y, 168, 12, wind + 1.25, darkSilhouette, 6);
+      }
+
+      // -----------------------------------------------------------------------
+      // WATER BUFFALOES & FARMER WALKING ALONG THE DIKE (WITH TETHER ROPE)
+      // -----------------------------------------------------------------------
+      function drawWaterBuffalo(x, y, scale, phase, t, color) {
+        ctx.save();
+        // Subtle vertical body cadence synced to 4-beat quadruped walk
+        const bodyBob = Math.abs(Math.sin(phase * 2)) * 2.2;
+        const pitch = Math.sin(phase * 2) * 0.018;
+
+        ctx.translate(x, y - bodyBob);
+        ctx.scale(scale, scale);
+        ctx.rotate(pitch);
+
+        ctx.fillStyle = color;
+        ctx.strokeStyle = color;
+
+        // Quadruped walk cycle: diagonal leg pairs move in phase
+        const legs = [
+          { hipX: -28, hipY: -24, ph: phase, isFront: true },                // Front Left
+          { hipX: -20, hipY: -24, ph: phase + Math.PI, isFront: true },      // Front Right
+          { hipX: 25, hipY: -25, ph: phase + Math.PI * 0.65, isFront: false }, // Rear Left
+          { hipX: 33, hipY: -25, ph: phase + Math.PI * 1.65, isFront: false }  // Rear Right
+        ];
+
+        for (let i = 0; i < legs.length; i++) {
+          const L = legs[i];
+          const swing = Math.sin(L.ph);
+          const lift = Math.max(0, -Math.cos(L.ph)) * 5.2;
+          const kneeX = L.hipX + swing * 6.5 + (L.isFront ? -1.5 : 2.5);
+          const kneeY = -12 - lift * 0.6;
+          const hoofX = L.hipX + swing * 11.0;
+          const hoofY = -lift;
+
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+
+          // Upper thigh/shoulder
+          ctx.lineWidth = L.isFront ? 5.8 : 6.4;
+          ctx.beginPath();
+          ctx.moveTo(L.hipX, L.hipY);
+          ctx.lineTo(kneeX, kneeY);
+          ctx.stroke();
+
+          // Lower shin & hoof
+          ctx.lineWidth = 4.2;
+          ctx.beginPath();
+          ctx.moveTo(kneeX, kneeY);
+          ctx.lineTo(hoofX, hoofY);
+          ctx.stroke();
+        }
+
+        // Heavy muscular torso & shoulder hump (facing left, matching reference)
+        ctx.beginPath();
+        ctx.moveTo(-36, -34);
+        ctx.quadraticCurveTo(-24, -49, -10, -47); // Prominent shoulder hump
+        ctx.quadraticCurveTo(14, -45, 36, -45);  // Broad back
+        ctx.quadraticCurveTo(42, -36, 38, -22);  // Hindquarters
+        ctx.quadraticCurveTo(10, -17, -28, -19); // Deep barrel belly
+        ctx.quadraticCurveTo(-38, -24, -36, -34);
+        ctx.closePath();
+        ctx.fill();
+
+        // Neck, lowered head, muzzle & swept-back crescent horns
+        const headNod = Math.sin(phase * 2 - 0.5) * 0.055;
+        ctx.save();
+        ctx.translate(-34, -35);
+        ctx.rotate(headNod);
+
+        // Head & muzzle silhouette
+        ctx.beginPath();
+        ctx.moveTo(4, -8);
+        ctx.lineTo(-14, -6);
+        ctx.lineTo(-22, 3);
+        ctx.lineTo(-18, 9);
+        ctx.lineTo(-4, 8);
+        ctx.lineTo(6, 4);
+        ctx.closePath();
+        ctx.fill();
+
+        // Swept crescent water-buffalo horn
+        ctx.lineWidth = 3.2;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(-6, -6);
+        ctx.quadraticCurveTo(-2, -17, 10, -16);
+        ctx.stroke();
+
+        // Ear flick
+        const earTwitch = Math.sin(t * 3.2 + x * 0.05) * 0.18;
+        ctx.save();
+        ctx.translate(-3, -3);
+        ctx.rotate(earTwitch);
+        ctx.beginPath();
+        ctx.ellipse(3, 1, 5, 2.2, 0.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.restore(); // Head
+
+        // Swinging tail with tufted tip
+        const tailSway = Math.sin(t * 2.6 + phase) * 0.24;
+        ctx.save();
+        ctx.translate(39, -41);
+        ctx.rotate(tailSway);
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(6, 10, 4, 21);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.ellipse(4, 22, 2.2, 3.8, 0.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      function drawFarmer(x, y, scale, phase, t, color) {
+        ctx.save();
+        const stride = Math.sin(phase);
+        const oppStride = Math.sin(phase + Math.PI);
+        const bob = Math.abs(Math.cos(phase)) * 2.6;
+
+        ctx.translate(x, y - bob);
+        ctx.scale(scale, scale);
+
+        ctx.fillStyle = color;
+        ctx.strokeStyle = color;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        // Back leg & Front leg with natural knee bend
+        const legs = [stride, oppStride];
+        for (let i = 0; i < 2; i++) {
+          const s = legs[i];
+          const lift = Math.max(0, -Math.cos(phase + i * Math.PI)) * 4.5;
+          const kneeX = s * 6.5 - 1.5;
+          const kneeY = -17 - lift * 0.5;
+          const footX = s * 11.5;
+          const footY = -lift;
+
+          ctx.lineWidth = 4.6;
+          ctx.beginPath();
+          ctx.moveTo(0, -34);
+          ctx.lineTo(kneeX, kneeY);
+          ctx.lineTo(footX, footY);
+          ctx.stroke();
+        }
+
+        // Torso / rolled-up tunic silhouette
+        ctx.beginPath();
+        ctx.moveTo(-6, -62);
+        ctx.lineTo(7, -62);
+        ctx.lineTo(8, -33);
+        ctx.lineTo(-7, -33);
+        ctx.closePath();
+        ctx.fill();
+
+        // Rear arm swinging naturally
+        const armSwing = Math.cos(phase) * 0.28;
+        ctx.save();
+        ctx.translate(4, -59);
+        ctx.rotate(armSwing);
+        ctx.lineWidth = 3.8;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(3, 18);
+        ctx.stroke();
+        ctx.restore();
+
+        // Forward arm extended holding the buffalo tether rope
+        const handLift = Math.sin(phase) * 1.5;
+        const handX = -15;
+        const handY = -49 + handLift;
+        ctx.lineWidth = 3.8;
+        ctx.beginPath();
+        ctx.moveTo(-4, -59);
+        ctx.lineTo(-9, -52);
+        ctx.lineTo(handX, handY);
+        ctx.stroke();
+
+        // Head & Traditional Conical Straw Hat (Nón lá)
+        ctx.beginPath();
+        ctx.arc(0, -68, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        const hatTilt = Math.sin(phase) * 0.035;
+        ctx.save();
+        ctx.translate(0, -72);
+        ctx.rotate(hatTilt);
+        ctx.beginPath();
+        ctx.moveTo(-16, 2);
+        ctx.lineTo(0, -10);
+        ctx.lineTo(16, 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        ctx.restore();
+
+        // Return world-space hand coordinates for rope attachment
+        return {
+          handX: x + (-15) * scale,
+          handY: y - bob + (-49 + Math.sin(phase) * 1.5) * scale
+        };
+      }
+
+      function renderCaravan(t, P, isReflection) {
+        // Caravan walks smoothly from right-of-center to left-of-center across the 60s
+        const travel = easeInOutCubic(t / TOTAL_SECONDS);
+        const startRamp = smoothstep(0.0, 2.0, t);
+        const endSettle = 1.0 - smoothstep(54.0, 59.8, t);
+        const gaitAmp = 0.12 + 0.88 * startRamp * endSettle;
+
+        const baseX = lerp(455, 295, travel) + P.camX * 0.9;
+        const phase = t * 3.15 * (0.35 + 0.65 * gaitAmp);
+        const col = isReflection ? "rgba(56, 26, 12, 0.44)" : "#3A1D10";
+
+        // Lead water buffalo, second water buffalo, and farmer behind
+        const b1X = baseX - 118;
+        const b2X = baseX - 38;
+        const fX = baseX + 26;
+
+        drawWaterBuffalo(b1X, DIKE_Y - 1, 0.96, phase, t, col);
+        drawWaterBuffalo(b2X, DIKE_Y - 1, 0.96, phase + 1.35, t, col);
+        const hand = drawFarmer(fX, DIKE_Y - 1, 0.98, phase + 0.6, t, col);
+
+        // Dynamic catenary tether rope connecting farmer's hand to rear buffalo's halter
+        const halterX = b2X - 32 * 0.96;
+        const halterY = DIKE_Y - 31;
+        const ropeMidX = (hand.handX + halterX) * 0.5;
+        const ropeSag = 7.5 + Math.sin(phase * 2) * 2.2;
+        const ropeMidY = Math.max(hand.handY, halterY) + ropeSag;
+
+        ctx.save();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(hand.handX, hand.handY);
+        ctx.quadraticCurveTo(ropeMidX, ropeMidY, halterX, halterY);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // RAISED EARTHEN DIKE & FLOODED RICE PADDY MIRROR REFLECTIONS
+      // -----------------------------------------------------------------------
+      function renderPaddyWaterAndReflections(t, P, sun) {
+        const waterH = HEIGHT - DIKE_Y;
+
+        // Base warm terracotta-amber water surface gradient
+        const waterGrad = ctx.createLinearGradient(0, DIKE_Y, 0, HEIGHT);
+        waterGrad.addColorStop(0.0, lerpColor("#F2A85C", "#E48942", sun.arc));
+        waterGrad.addColorStop(0.35, lerpColor("#DC7636", "#C85D26", sun.arc));
+        waterGrad.addColorStop(1.0, lerpColor("#C45822", "#AE4618", sun.arc));
+        ctx.fillStyle = waterGrad;
+        ctx.fillRect(0, DIKE_Y, WIDTH, waterH);
+
+        // Inverted Mirror Reflection of the Luminous Sun on the Paddy Water
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, DIKE_Y, WIDTH, waterH);
+        ctx.clip();
+
+        const reflSunY = DIKE_Y + (DIKE_Y - sun.sunY) * 0.92;
+        const sunReflGrad = ctx.createRadialGradient(
+          sun.sunX, reflSunY, 10,
+          sun.sunX, reflSunY, sun.sunR * 1.15
+        );
+        sunReflGrad.addColorStop(0.0, "rgba(255, 240, 210, 0.52)");
+        sunReflGrad.addColorStop(0.55, "rgba(255, 206, 152, 0.24)");
+        sunReflGrad.addColorStop(1.0, "rgba(255, 180, 120, 0.0)");
+        ctx.fillStyle = sunReflGrad;
+        ctx.beginPath();
+        ctx.ellipse(sun.sunX, reflSunY, sun.sunR * 0.96, sun.sunR * 0.78, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Inverted vertical mirror transform across DIKE_Y (slightly foreshortened)
+        ctx.save();
+        ctx.translate(0, DIKE_Y);
+        ctx.scale(1.0, -0.78);
+        ctx.translate(0, -DIKE_Y);
+
+        renderBankFoliage(t, P, true);
+        renderCaravan(t, P, true);
+
+        ctx.restore(); // Inverted reflection space
+
+        // Subtle calm horizontal water sheen bands (clean geometric bands, no noisy waves)
+        const sheenBands = [
+          { y: 968, h: 4, a: 0.14 },
+          { y: 1018, h: 5, a: 0.12 },
+          { y: 1084, h: 6, a: 0.10 },
+          { y: 1165, h: 7, a: 0.09 },
+          { y: 1242, h: 8, a: 0.08 }
+        ];
+        for (let i = 0; i < sheenBands.length; i++) {
+          const sb = sheenBands[i];
+          const drift = Math.sin(t * 0.6 + i * 1.3) * 18;
+          ctx.fillStyle = `rgba(255, 224, 182, ${sb.a})`;
+          ctx.fillRect(140 + drift, sb.y, 440, sb.h);
+        }
+
+        ctx.restore(); // Water clip
+
+        // Main Horizontal Earthen Dike Path (along DIKE_Y)
+        ctx.fillStyle = "#3A1D10";
+        ctx.fillRect(-20, DIKE_Y - 5, WIDTH + 40, 11);
+
+        // Two Perspective-Converging Earthen Paddy Bunds dividing the 3 flooded fields
+        const shift = P.camX * 0.85;
+        // Left bund
+        ctx.fillStyle = "#381B0F";
+        ctx.beginPath();
+        ctx.moveTo(256 + shift * 0.5, DIKE_Y + 4);
+        ctx.lineTo(270 + shift * 0.5, DIKE_Y + 4);
+        ctx.lineTo(132 + shift, HEIGHT + 4);
+        ctx.lineTo(106 + shift, HEIGHT + 4);
+        ctx.closePath();
+        ctx.fill();
+
+        // Right bund
+        ctx.beginPath();
+        ctx.moveTo(452 + shift * 0.5, DIKE_Y + 4);
+        ctx.lineTo(466 + shift * 0.5, DIKE_Y + 4);
+        ctx.lineTo(618 + shift, HEIGHT + 4);
+        ctx.lineTo(592 + shift, HEIGHT + 4);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // -----------------------------------------------------------------------
+      // SUBTLE KINETIC OPENING TITLE & NATURAL 60-SECOND RESOLUTION
+      // -----------------------------------------------------------------------
+      function renderMinimalTitle(t) {
+        const fadeIn = smoothstep(0.6, 2.2, t);
+        const fadeOut = 1.0 - smoothstep(5.2, 7.0, t);
+        const alpha = clamp01(fadeIn * fadeOut);
+
+        if (alpha > 0.005) {
+          const rise = (1.0 - easeOutCubic(clamp01((t - 0.6) / 1.6))) * 14;
+          const ruleW = 76 * easeOutCubic(clamp01((t - 0.8) / 1.4));
+
+          ctx.save();
+          ctx.globalAlpha = alpha * 0.88;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+
+          ctx.fillStyle = "#5A2D16";
+          ctx.font = "700 30px -apple-system, BlinkMacSystemFont, 'Inter', sans-serif";
+          ctx.fillText("GOLDEN HARVEST", WIDTH * 0.5, 116 + rise);
+
+          ctx.fillStyle = "rgba(90, 45, 22, 0.72)";
+          ctx.fillRect(WIDTH * 0.5 - ruleW * 0.5, 142 + rise, ruleW, 1.5);
+          ctx.restore();
+        }
+
+        // Gentle dusk settle over final 3.5 seconds (`56.5s` -> `60.0s`)
+        const endSettle = smoothstep(56.5, 60.0, t);
+        if (endSettle > 0.005) {
+          ctx.save();
+          ctx.fillStyle = `rgba(22, 10, 4, ${(endSettle * 0.24).toFixed(3)})`;
+          ctx.fillRect(0, 0, WIDTH, HEIGHT);
+          ctx.restore();
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // FIXED TOP PROGRESS BAR (`y = 0, h = 4px`) & RUNNING TIMER (`00:00 / 01:00`)
+      // -----------------------------------------------------------------------
+      function formatTimer(elapsedSec) {
+        const clamped = Math.min(TOTAL_SECONDS, Math.max(0, Math.floor(elapsedSec + 1e-6)));
+        const mins = String(Math.floor(clamped / 60)).padStart(2, "0");
+        const secs = String(clamped % 60).padStart(2, "0");
+        return `${mins}:${secs} / 01:00`;
+      }
+
+      function renderTopHUD(elapsedSec, progressRatio) {
+        // Subtle translucent track pinned to top edge
+        ctx.fillStyle = "rgba(58, 29, 16, 0.28)";
+        ctx.fillRect(0, 0, WIDTH, 4);
+
+        // Warm golden-ivory synchronized progress bar
+        const barGrad = ctx.createLinearGradient(0, 0, WIDTH, 0);
+        barGrad.addColorStop(0.0, "#FFF8EB");
+        barGrad.addColorStop(1.0, "#5A2D16");
+        ctx.fillStyle = barGrad;
+        ctx.fillRect(0, 0, WIDTH * clamp01(progressRatio), 4);
+
+        // Clean minimal monospace timer at top-right (`x = 696, y = 24`)
+        ctx.save();
+        ctx.font = "700 18px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.shadowColor = "rgba(255, 236, 206, 0.55)";
+        ctx.shadowBlur = 6;
+        ctx.fillStyle = "#3C1F12";
+        ctx.fillText(formatTimer(elapsedSec), 696, 24);
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // MASTER DETERMINISTIC FRAME RENDERER (24 FPS, 60.00s / 1440 FRAMES)
+      // -----------------------------------------------------------------------
+      function renderFrame(frameIndex) {
+        const clampedFrame = Math.min(TOTAL_FRAMES, Math.max(0, frameIndex));
+        const t = clampedFrame / FPS;
+        const progressRatio = clampedFrame / TOTAL_FRAMES;
+
+        // Subtle continuous camera parallax & breathing scale
+        const drift = easeInOutCubic(t / TOTAL_SECONDS);
+        const P = {
+          camX: Math.sin(t * 0.14) * 10 - drift * 12,
+          camY: Math.cos(t * 0.11) * 4,
+          camScale: 1.0 + drift * 0.035
+        };
+
+        ctx.save();
+        ctx.translate(WIDTH * 0.5, DIKE_Y);
+        ctx.scale(P.camScale, P.camScale);
+        ctx.translate(-WIDTH * 0.5, -DIKE_Y);
+
+        // 1. Sunset sky gradient, minimalist cloud bands & giant luminous sun
+        const sun = renderSkyAndSun(t, P);
+
+        // 2. Soaring flock of white birds above the sun
+        renderBirds(t, sun);
+
+        // 3. Layered amber/ochre mountains & distant golden palms
+        renderMountainsAndDistantTrees(t, P, sun.arc);
+
+        // 4. Flooded rice paddies, perspective bunds & inverted mirror reflections
+        renderPaddyWaterAndReflections(t, P, sun);
+
+        // 5. Foreground left & right bank silhouette trees & swaying palms
+        renderBankFoliage(t, P, false);
+
+        // 6. Farmer in conical hat & two water buffaloes walking along the dike
+        renderCaravan(t, P, false);
+
+        ctx.restore();
+
+        // 7. Subtle opening title & natural 60s completion settle
+        renderMinimalTitle(t);
+
+        // 8. Fixed top progress bar (`y = 0, h = 4px`) & running timer (`00:00 / 01:00`)
+        renderTopHUD(t, progressRatio);
+      }
+
+      // -----------------------------------------------------------------------
+      // LOCKED 24 FPS LOOP ENDING SMOOTHLY AT EXACTLY 60.0 SECONDS (FRAME 1440)
+      // -----------------------------------------------------------------------
+      let currentFrame = 0;
+      let lastTimestamp = null;
+      let accumulator = 0;
+
+      function tick(timestamp) {
+        if (lastTimestamp === null) {
+          lastTimestamp = timestamp;
+          renderFrame(0);
+        }
+
+        const delta = timestamp - lastTimestamp;
+        lastTimestamp = timestamp;
+        accumulator += delta;
+
+        if (accumulator >= FRAME_INTERVAL) {
+          const steps = Math.floor(accumulator / FRAME_INTERVAL);
+          accumulator %= FRAME_INTERVAL;
+
+          currentFrame = Math.min(TOTAL_FRAMES, currentFrame + steps);
+          renderFrame(currentFrame);
+        }
+
+        if (currentFrame < TOTAL_FRAMES) {
+          requestAnimationFrame(tick);
+        }
+      }
+
+      window.addEventListener("load", () => {
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

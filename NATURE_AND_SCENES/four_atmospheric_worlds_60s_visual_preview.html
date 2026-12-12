@@ -1,0 +1,1111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Four Atmospheric Worlds — 60s Visual Preview</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000000;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    canvas {
+      display: block;
+      background: #000000;
+      max-width: 100vw;
+      max-height: 100vh;
+      object-fit: contain;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const canvas = document.getElementById("stage");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      // Exact 9:16 vertical 720p internal resolution
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      canvas.width = WIDTH;
+      canvas.height = HEIGHT;
+
+      // Locked 24 FPS & exact 60.0-second timeline (1440 frames)
+      const FPS = 24;
+      const FRAME_INTERVAL = 1000 / FPS;
+      const TOTAL_SECONDS = 60.0;
+      const TOTAL_FRAMES = FPS * TOTAL_SECONDS;
+
+      // -----------------------------------------------------------------------
+      // MATH, EASING & COLOR INTERPOLATION UTILITIES
+      // -----------------------------------------------------------------------
+      const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const smoothstep = (e0, e1, x) => {
+        const t = clamp01((x - e0) / (e1 - e0));
+        return t * t * (3 - 2 * t);
+      };
+      const easeInOutCubic = (t) => {
+        const x = clamp01(t);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      };
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp01(t), 3);
+
+      function hexToRgb(hex) {
+        const clean = hex.replace("#", "");
+        const num = parseInt(clean, 16);
+        return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+      }
+
+      function mixColor(hexA, hexB, t, alpha = 1) {
+        const k = clamp01(t);
+        const a = hexToRgb(hexA);
+        const b = hexToRgb(hexB);
+        const r = Math.round(lerp(a[0], b[0], k));
+        const g = Math.round(lerp(a[1], b[1], k));
+        const bl = Math.round(lerp(a[2], b[2], k));
+        return alpha < 1 ? `rgba(${r},${g},${bl},${alpha.toFixed(3)})` : `rgb(${r},${g},${bl})`;
+      }
+
+      function drawRoundedRect(x, y, w, h, r) {
+        const rad = Math.min(r, w * 0.5, h * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(x + rad, y);
+        ctx.lineTo(x + w - rad, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+        ctx.lineTo(x + w, y + h - rad);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+        ctx.lineTo(x + rad, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+        ctx.lineTo(x, y + rad);
+        ctx.quadraticCurveTo(x, y, x + rad, y);
+        ctx.closePath();
+      }
+
+      // -----------------------------------------------------------------------
+      // FOUR WORLD PALETTES (INSPIRED BY REFERENCE 1000029164.jpg)
+      // -----------------------------------------------------------------------
+      const WORLDS = [
+        {
+          name: "Soft Forest Gold",
+          skyTop: "#E7BE5D",
+          skyMid: "#F6D365",
+          skyLow: "#B88A3B",
+          orbCore: "#FFFDF5",
+          orbHalo: "#FBE59B",
+          farSilhouette: "#C59E4C",
+          midSilhouette: "#6B5E33",
+          nearSilhouette: "#463E21",
+          foreSilhouette: "#2B2614",
+          pillBg: "#332B13",
+          pillBorder: "#E8C76B",
+          accentBar: "#FFE38A"
+        },
+        {
+          name: "Yellow Fantasy",
+          skyTop: "#F9D45C",
+          skyMid: "#FCE38A",
+          skyLow: "#F38181",
+          orbCore: "#FFFCE8",
+          orbHalo: "#FFE794",
+          farSilhouette: "#EA8866",
+          midSilhouette: "#A34565",
+          nearSilhouette: "#6B2B5C",
+          foreSilhouette: "#441A47",
+          pillBg: "#492440",
+          pillBorder: "#F9BC72",
+          accentBar: "#FFD479"
+        },
+        {
+          name: "Muted Sage Green",
+          skyTop: "#9BC2AD",
+          skyMid: "#C9DFD2",
+          skyLow: "#7DA692",
+          orbCore: "#F2FAF5",
+          orbHalo: "#D4ECE0",
+          farSilhouette: "#8AB39F",
+          midSilhouette: "#5D8A76",
+          nearSilhouette: "#3B6654",
+          foreSilhouette: "#1E4335",
+          pillBg: "#1F362B",
+          pillBorder: "#A5CEB9",
+          accentBar: "#C8EAD7"
+        },
+        {
+          name: "Turquoise Cyan",
+          skyTop: "#13D8D0",
+          skyMid: "#38EFD8",
+          skyLow: "#0FB9B1",
+          orbCore: "#E8FFFC",
+          orbHalo: "#8CF9EE",
+          farSilhouette: "#15C2BC",
+          midSilhouette: "#099694",
+          nearSilhouette: "#066F73",
+          foreSilhouette: "#044D52",
+          pillBg: "#054449",
+          pillBorder: "#6BF5E8",
+          accentBar: "#76FFF2"
+        }
+      ];
+
+      // Continuous morph weights across the 60s timeline:
+      // 00-15s: World 0 (Soft Forest Gold) -> morphs 12.5-16.5s into World 1
+      // 15-30s: World 1 (Yellow Fantasy)   -> morphs 27.5-31.5s into World 2
+      // 30-45s: World 2 (Muted Sage Green) -> morphs 42.5-46.5s into World 3
+      // 45-60s: World 3 (Turquoise Cyan)
+      function getTimelineState(t) {
+        const m01 = easeInOutCubic(smoothstep(12.5, 16.5, t));
+        const m12 = easeInOutCubic(smoothstep(27.5, 31.5, t));
+        const m23 = easeInOutCubic(smoothstep(42.5, 46.5, t));
+
+        const w0 = 1 - m01;
+        const w1 = m01 * (1 - m12);
+        const w2 = m12 * (1 - m23);
+        const w3 = m23;
+
+        // Blended palette colors across active transition
+        function blendProp(key) {
+          if (w1 > 0 && w0 > 0) return mixColor(WORLDS[0][key], WORLDS[1][key], m01);
+          if (w2 > 0 && w1 > 0) return mixColor(WORLDS[1][key], WORLDS[2][key], m12);
+          if (w3 > 0 && w2 > 0) return mixColor(WORLDS[2][key], WORLDS[3][key], m23);
+          if (w0 >= 0.999) return WORLDS[0][key];
+          if (w1 >= 0.999) return WORLDS[1][key];
+          if (w2 >= 0.999) return WORLDS[2][key];
+          return WORLDS[3][key];
+        }
+
+        return {
+          w: [w0, w1, w2, w3],
+          m01,
+          m12,
+          m23,
+          palette: {
+            skyTop: blendProp("skyTop"),
+            skyMid: blendProp("skyMid"),
+            skyLow: blendProp("skyLow"),
+            orbCore: blendProp("orbCore"),
+            orbHalo: blendProp("orbHalo"),
+            farSilhouette: blendProp("farSilhouette"),
+            midSilhouette: blendProp("midSilhouette"),
+            nearSilhouette: blendProp("nearSilhouette"),
+            foreSilhouette: blendProp("foreSilhouette"),
+            pillBg: blendProp("pillBg"),
+            pillBorder: blendProp("pillBorder"),
+            accentBar: blendProp("accentBar")
+          }
+        };
+      }
+
+      // -----------------------------------------------------------------------
+      // SHARED SKY GRADIENT & ORBITING CELESTIAL SUN/MOON
+      // -----------------------------------------------------------------------
+      function renderAtmosphereAndOrb(t, state, camX) {
+        const p = state.palette;
+
+        // Rich multi-stop atmospheric sky gradient
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+        skyGrad.addColorStop(0.0, p.skyTop);
+        skyGrad.addColorStop(0.52, p.skyMid);
+        skyGrad.addColorStop(1.0, p.skyLow);
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Celestial orb glides smoothly along a choreographed 60-second arc
+        // Act 1 (Gold): Upper-left-center rising sun (x ~ 255, y ~ 410)
+        // Act 2 (Fantasy): Large central radiant moon/sun behind castle (x ~ 370, y ~ 435)
+        // Act 3 (Sage): Upper-right soft sun (x ~ 505, y ~ 365)
+        // Act 4 (Cyan): High-center luminous celestial disc (x ~ 360, y ~ 340)
+        const orbX0 = 245 + Math.sin(t * 0.25) * 24;
+        const orbY0 = lerp(490, 385, smoothstep(0, 14, t));
+
+        const orbX1 = 372 + Math.cos(t * 0.22) * 18;
+        const orbY1 = 445 + Math.sin(t * 0.3) * 14;
+
+        const orbX2 = 505 + Math.sin(t * 0.2) * 20;
+        const orbY2 = 365 + Math.cos(t * 0.28) * 16;
+
+        const orbX3 = 360 + Math.sin(t * 0.18) * 28;
+        const orbY3 = 345 + Math.cos(t * 0.24) * 14;
+
+        const w = state.w;
+        const orbX = orbX0 * w[0] + orbX1 * w[1] + orbX2 * w[2] + orbX3 * w[3] + camX * 0.14;
+        const orbY = orbY0 * w[0] + orbY1 * w[1] + orbY2 * w[2] + orbY3 * w[3];
+        const orbR = 66 * w[0] + 104 * w[1] + 58 * w[2] + 74 * w[3];
+
+        const pulse = 1 + Math.sin(t * 1.5) * 0.03;
+
+        ctx.save();
+        // Outer luminous corona ring
+        ctx.fillStyle = p.orbHalo;
+        ctx.globalAlpha = 0.22;
+        ctx.beginPath();
+        ctx.arc(orbX, orbY, orbR * 1.78 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Inner soft halo ring
+        ctx.globalAlpha = 0.36;
+        ctx.beginPath();
+        ctx.arc(orbX, orbY, orbR * 1.32 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp celestial disc
+        ctx.globalAlpha = 0.96;
+        ctx.fillStyle = p.orbCore;
+        ctx.beginPath();
+        ctx.arc(orbX, orbY, orbR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // WORLD 1 (00:00 - 00:15): SOFT FOREST GOLD
+      // Distant golden metropolis skyline + multi-plane parallax pine ridges
+      // -----------------------------------------------------------------------
+      const goldSkyline = [
+        { x: -30, w: 68, h: 250, spire: 0 },
+        { x: 35, w: 76, h: 315, spire: 36 },
+        { x: 108, w: 64, h: 265, spire: 0 },
+        { x: 168, w: 86, h: 365, spire: 48 },
+        { x: 250, w: 72, h: 290, spire: 0 },
+        { x: 318, w: 80, h: 335, spire: 28 },
+        { x: 394, w: 68, h: 280, spire: 0 },
+        { x: 458, w: 92, h: 430, spire: 78 }, // Iconic Empire/Chrysler spire tower
+        { x: 546, w: 76, h: 310, spire: 0 },
+        { x: 618, w: 96, h: 375, spire: 24 },
+        { x: 710, w: 80, h: 270, spire: 0 }
+      ];
+
+      function drawPineTreeline(baseY, scrollX, treeSpacing, treeHeight, ridgeAmp, ridgeFreq, phase, colorHex, presence) {
+        if (presence <= 0.005) return;
+        const liftOffset = (1 - presence) * 320;
+        const yFloor = HEIGHT + 40;
+
+        ctx.save();
+        ctx.fillStyle = colorHex;
+        ctx.beginPath();
+        ctx.moveTo(-60, yFloor);
+
+        const startIdx = Math.floor((scrollX - 100) / treeSpacing);
+        const endIdx = Math.ceil((scrollX + WIDTH + 100) / treeSpacing);
+
+        for (let idx = startIdx; idx <= endIdx; idx++) {
+          const worldX = idx * treeSpacing;
+          const screenX = worldX - scrollX;
+          const ridgeWave = Math.sin(idx * ridgeFreq + phase) * ridgeAmp + Math.cos(idx * ridgeFreq * 0.55) * (ridgeAmp * 0.45);
+          const localScale = 0.84 + ((Math.abs(Math.sin(idx * 12.9898)) * 43758.5453) % 1) * 0.34;
+          const h = treeHeight * localScale;
+          const tipY = baseY + ridgeWave + liftOffset - h;
+          const baseTreeY = baseY + ridgeWave + liftOffset;
+          const halfW = treeSpacing * 0.72;
+
+          // 3-tier crisp evergreen conifer silhouette
+          ctx.lineTo(screenX - halfW, baseTreeY);
+          ctx.lineTo(screenX - halfW * 0.55, tipY + h * 0.58);
+          ctx.lineTo(screenX - halfW * 0.78, tipY + h * 0.58);
+          ctx.lineTo(screenX - halfW * 0.36, tipY + h * 0.28);
+          ctx.lineTo(screenX - halfW * 0.54, tipY + h * 0.28);
+          ctx.lineTo(screenX, tipY);
+          ctx.lineTo(screenX + halfW * 0.54, tipY + h * 0.28);
+          ctx.lineTo(screenX + halfW * 0.36, tipY + h * 0.28);
+          ctx.lineTo(screenX + halfW * 0.78, tipY + h * 0.58);
+          ctx.lineTo(screenX + halfW * 0.55, tipY + h * 0.58);
+          ctx.lineTo(screenX + halfW, baseTreeY);
+        }
+
+        ctx.lineTo(WIDTH + 60, yFloor);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function renderWorldGold(t, presence, state, camX) {
+        if (presence <= 0.004) return;
+        const p = state.palette;
+        const riseEase = easeOutCubic(clamp01(t / 2.2)) * presence;
+        const dropOffset = (1 - riseEase) * 340;
+        const horizonY = 760 + dropOffset;
+
+        ctx.save();
+        ctx.globalAlpha = clamp01(presence * 1.15);
+
+        // 1. Distant golden-haze metropolis towers behind forest
+        ctx.fillStyle = p.farSilhouette;
+        for (let i = 0; i < goldSkyline.length; i++) {
+          const b = goldSkyline[i];
+          const bx = b.x + camX * 0.32 - t * 3.5;
+          const by = horizonY - b.h;
+          ctx.fillRect(bx, by, b.w, b.h + 180);
+
+          if (b.spire > 0) {
+            ctx.fillRect(bx + b.w * 0.24, by - 18, b.w * 0.52, 20);
+            ctx.beginPath();
+            ctx.moveTo(bx + b.w * 0.46, by - 18);
+            ctx.lineTo(bx + b.w * 0.50, by - 18 - b.spire);
+            ctx.lineTo(bx + b.w * 0.54, by - 18);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+
+        // 2. Three continuous parallax pine-forest ridge layers
+        drawPineTreeline(785, t * 14 - camX * 0.45, 34, 96, 36, 0.26, 0.4, p.midSilhouette, riseEase);
+        drawPineTreeline(925, t * 26 - camX * 0.75, 42, 128, 44, 0.22, 1.9, p.nearSilhouette, riseEase);
+        drawPineTreeline(1095, t * 42 - camX * 1.10, 52, 165, 52, 0.19, 3.4, p.foreSilhouette, riseEase);
+
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // WORLD 2 (00:15 - 00:30): YELLOW FANTASY
+      // Jagged mountain peaks, fairy-tale castle with fluttering pennants,
+      // 3 ascending hot-air balloons & rhythmic flapping birds
+      // -----------------------------------------------------------------------
+      const balloons = [
+        { baseX: 145, baseY: 465, scale: 1.05, speedY: 7.5, swayPhase: 0.0, swayAmp: 14 },
+        { baseX: 255, baseY: 575, scale: 0.74, speedY: 5.8, swayPhase: 1.8, swayAmp: 11 },
+        { baseX: 122, baseY: 660, scale: 0.48, speedY: 4.4, swayPhase: 3.3, swayAmp: 8 }
+      ];
+
+      const birds = [
+        { startX: 525, startY: 395, scale: 1.05, speedX: 18, speedY: -5.5, flapFreq: 6.2, phase: 0.2 },
+        { startX: 615, startY: 325, scale: 0.72, speedX: 14, speedY: -4.2, flapFreq: 7.4, phase: 2.1 },
+        { startX: 465, startY: 335, scale: 0.56, speedX: 12, speedY: -3.6, flapFreq: 8.1, phase: 4.0 }
+      ];
+
+      function drawHotAirBalloon(x, y, s, colorHex) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(s, s);
+        ctx.fillStyle = colorHex;
+        ctx.strokeStyle = colorHex;
+
+        // Teardrop envelope
+        ctx.beginPath();
+        ctx.moveTo(0, -44);
+        ctx.bezierCurveTo(32, -44, 34, -6, 11, 22);
+        ctx.lineTo(-11, 22);
+        ctx.bezierCurveTo(-34, -6, -32, -44, 0, -44);
+        ctx.closePath();
+        ctx.fill();
+
+        // Suspension ropes
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-7, 22);
+        ctx.lineTo(-5, 32);
+        ctx.moveTo(7, 22);
+        ctx.lineTo(5, 32);
+        ctx.stroke();
+
+        // Passenger basket
+        drawRoundedRect(-7, 32, 14, 10, 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawBirdSilhouette(x, y, s, wingAngle, colorHex) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(s, s);
+        ctx.fillStyle = colorHex;
+
+        const flapY = Math.sin(wingAngle) * 14;
+        const tipY = Math.sin(wingAngle - 0.5) * 20;
+
+        ctx.beginPath();
+        // Body center
+        ctx.moveTo(-5, 0);
+        // Left wing up & tip
+        ctx.quadraticCurveTo(-16, -8 + flapY, -32, -4 + tipY);
+        ctx.quadraticCurveTo(-17, -1 + flapY * 0.6, -4, 3);
+        // Tail
+        ctx.lineTo(0, 6);
+        ctx.lineTo(4, 3);
+        // Right wing up & tip
+        ctx.quadraticCurveTo(17, -1 + flapY * 0.6, 32, -4 + tipY);
+        ctx.quadraticCurveTo(16, -8 + flapY, 5, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function renderWorldFantasy(t, presence, state, camX) {
+        if (presence <= 0.004) return;
+        const p = state.palette;
+        const localT = Math.max(0, t - 12.5);
+        const riseShift = (1 - presence) * 380;
+
+        ctx.save();
+        ctx.globalAlpha = clamp01(presence * 1.15);
+
+        // 1. Far jagged fantasy mountain peaks
+        ctx.fillStyle = p.farSilhouette;
+        ctx.beginPath();
+        ctx.moveTo(-40, HEIGHT);
+        const farPeaks = [
+          [-40, 740], [65, 650], [160, 725], [265, 620],
+          [385, 705], [510, 610], [625, 695], [760, 635], [760, HEIGHT]
+        ];
+        for (let i = 0; i < farPeaks.length; i++) {
+          ctx.lineTo(farPeaks[i][0] + camX * 0.28, farPeaks[i][1] + riseShift);
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        // 2. Mid-ground craggy ridge & steep citadel hill
+        ctx.fillStyle = p.midSilhouette;
+        ctx.beginPath();
+        ctx.moveTo(-40, HEIGHT);
+        const midPeaks = [
+          [-40, 845], [95, 765], [210, 815], [365, 675],
+          [535, 810], [655, 745], [760, 820], [760, HEIGHT]
+        ];
+        for (let i = 0; i < midPeaks.length; i++) {
+          ctx.lineTo(midPeaks[i][0] + camX * 0.55, midPeaks[i][1] + riseShift);
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        // 3. Fairy-Tale Castle Silhouette with Spires, Battlements, Gate & Fluttering Pennants
+        const cx = 368 + camX * 0.65;
+        const baseCastleY = 715 + riseShift;
+        ctx.fillStyle = p.nearSilhouette;
+
+        // Steep mountain mound beneath castle
+        ctx.beginPath();
+        ctx.moveTo(cx - 290, HEIGHT);
+        ctx.lineTo(cx - 140, baseCastleY + 12);
+        ctx.lineTo(cx + 140, baseCastleY + 12);
+        ctx.lineTo(cx + 290, HEIGHT);
+        ctx.closePath();
+        ctx.fill();
+
+        // Castle curtain wall & battlements
+        ctx.fillRect(cx - 115, baseCastleY - 68, 230, 82);
+        for (let b = -112; b <= 104; b += 18) {
+          ctx.fillRect(cx + b, baseCastleY - 78, 10, 12);
+        }
+
+        // Left Watchtower & Conical Spire
+        ctx.fillRect(cx - 102, baseCastleY - 135, 38, 72);
+        ctx.beginPath();
+        ctx.moveTo(cx - 108, baseCastleY - 135);
+        ctx.lineTo(cx - 83, baseCastleY - 196);
+        ctx.lineTo(cx - 58, baseCastleY - 135);
+        ctx.closePath();
+        ctx.fill();
+
+        // Central Grand Keep & Tallest Spire
+        ctx.fillRect(cx - 34, baseCastleY - 168, 68, 105);
+        ctx.beginPath();
+        ctx.moveTo(cx - 42, baseCastleY - 168);
+        ctx.lineTo(cx, baseCastleY - 258);
+        ctx.lineTo(cx + 42, baseCastleY - 168);
+        ctx.closePath();
+        ctx.fill();
+
+        // Right Twin Turret & Conical Spire
+        ctx.fillRect(cx + 58, baseCastleY - 145, 42, 82);
+        ctx.beginPath();
+        ctx.moveTo(cx + 52, baseCastleY - 145);
+        ctx.lineTo(cx + 79, baseCastleY - 210);
+        ctx.lineTo(cx + 106, baseCastleY - 145);
+        ctx.closePath();
+        ctx.fill();
+
+        // Glowing arched castle portal window (revealing sky luminance behind)
+        ctx.fillStyle = p.orbCore;
+        ctx.beginPath();
+        ctx.arc(cx, baseCastleY - 34, 14, Math.PI, 0);
+        ctx.lineTo(cx + 14, baseCastleY - 4);
+        ctx.lineTo(cx - 14, baseCastleY - 4);
+        ctx.closePath();
+        ctx.fill();
+
+        // Animated fluttering pennant flags atop the castle spires
+        ctx.fillStyle = p.nearSilhouette;
+        const flagOffsets = [
+          { fx: cx, fy: baseCastleY - 258, len: 34, ph: 0 },
+          { fx: cx + 79, fy: baseCastleY - 210, len: 26, ph: 1.4 }
+        ];
+        for (let i = 0; i < flagOffsets.length; i++) {
+          const f = flagOffsets[i];
+          const wave1 = Math.sin(t * 6.5 + f.ph) * 4.5;
+          const wave2 = Math.cos(t * 6.5 + f.ph) * 5.5;
+          ctx.fillRect(f.fx - 1.2, f.fy - 18, 2.4, 20);
+          ctx.beginPath();
+          ctx.moveTo(f.fx, f.fy - 18);
+          ctx.quadraticCurveTo(f.fx + f.len * 0.5, f.fy - 18 + wave1, f.fx + f.len, f.fy - 14 + wave2);
+          ctx.lineTo(f.fx + f.len * 0.85, f.fy - 10 + wave2);
+          ctx.quadraticCurveTo(f.fx + f.len * 0.45, f.fy - 9 + wave1, f.fx, f.fy - 8);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // 4. Foreground dark-plum valley trees & spires framing bottom corners
+        ctx.fillStyle = p.foreSilhouette;
+        ctx.beginPath();
+        ctx.moveTo(-40, HEIGHT);
+        ctx.lineTo(-40, 960 + riseShift);
+        ctx.quadraticCurveTo(150, 930 + riseShift, 310, 1020 + riseShift);
+        ctx.quadraticCurveTo(510, 1075 + riseShift, WIDTH + 40, 945 + riseShift);
+        ctx.lineTo(WIDTH + 40, HEIGHT);
+        ctx.closePath();
+        ctx.fill();
+
+        // 5. Three Hot-Air Balloons ascending with gentle harmonic sway
+        for (let i = 0; i < balloons.length; i++) {
+          const b = balloons[i];
+          const bx = b.baseX + Math.sin(t * 0.75 + b.swayPhase) * b.swayAmp + camX * (0.3 + i * 0.15);
+          const by = b.baseY - localT * b.speedY + riseShift * 0.5;
+          drawHotAirBalloon(bx, by, b.scale, p.nearSilhouette);
+        }
+
+        // 6. Three Gliding Birds with 24 FPS wingbeats
+        for (let i = 0; i < birds.length; i++) {
+          const bd = birds[i];
+          const cycle = (localT * 0.065 + i * 0.22) % 1;
+          const bx = bd.startX - cycle * 260 + Math.sin(t * 0.9 + bd.phase) * 14;
+          const by = bd.startY - cycle * 95 + Math.cos(t * 1.1 + bd.phase) * 10 + riseShift * 0.4;
+          drawBirdSilhouette(bx, by, bd.scale, t * bd.flapFreq + bd.phase, p.foreSilhouette);
+        }
+
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // WORLD 3 (00:30 - 00:45): MUTED SAGE GREEN
+      // Layered Art Deco & twin-spire skyscraper silhouettes + drifting flat clouds
+      // -----------------------------------------------------------------------
+      const sageFarTowers = [
+        { x: -25, w: 68, h: 310, style: "flat" },
+        { x: 40, w: 84, h: 425, style: "artdeco" },
+        { x: 120, w: 72, h: 340, style: "flat" },
+        { x: 188, w: 80, h: 390, style: "step" },
+        { x: 264, w: 76, h: 325, style: "flat" },
+        { x: 336, w: 88, h: 445, style: "empire" },
+        { x: 420, w: 74, h: 350, style: "flat" },
+        { x: 490, w: 82, h: 380, style: "step" },
+        { x: 568, w: 94, h: 495, style: "artdeco" }, // Tall right Art Deco spire
+        { x: 658, w: 84, h: 340, style: "flat" }
+      ];
+
+      const sageMidTowers = [
+        { x: -20, w: 74, h: 255, style: "step" },
+        { x: 50, w: 96, h: 375, style: "artdeco" }, // Left foreground Art Deco landmark
+        { x: 142, w: 76, h: 270, style: "flat" },
+        { x: 214, w: 88, h: 315, style: "step" },
+        { x: 298, w: 82, h: 280, style: "flat" },
+        { x: 376, w: 92, h: 340, style: "empire" },
+        { x: 464, w: 78, h: 265, style: "flat" },
+        { x: 538, w: 90, h: 355, style: "step" },
+        { x: 624, w: 96, h: 295, style: "flat" }
+      ];
+
+      const sageForeTowers = [
+        { x: -15, w: 86, h: 195 },
+        { x: 66, w: 102, h: 245 },
+        { x: 164, w: 82, h: 185 },
+        { x: 242, w: 98, h: 225 },
+        { x: 336, w: 88, h: 195 },
+        { x: 420, w: 104, h: 250 },
+        { x: 520, w: 86, h: 185 },
+        { x: 602, w: 118, h: 235 }
+      ];
+
+      const sageClouds = [
+        { baseX: 110, y: 365, scale: 1.05, speed: 6.2 },
+        { baseX: 460, y: 315, scale: 0.88, speed: 4.8 },
+        { baseX: 625, y: 405, scale: 0.76, speed: 5.5 }
+      ];
+
+      function drawArtDecoBuilding(bx, baseY, bw, bh, style) {
+        const by = baseY - bh;
+        ctx.fillRect(bx, by, bw, bh + 220);
+
+        if (style === "step") {
+          ctx.fillRect(bx + bw * 0.16, by - 24, bw * 0.68, 26);
+          ctx.fillRect(bx + bw * 0.32, by - 44, bw * 0.36, 22);
+        } else if (style === "empire") {
+          ctx.fillRect(bx + bw * 0.18, by - 26, bw * 0.64, 28);
+          ctx.fillRect(bx + bw * 0.34, by - 50, bw * 0.32, 26);
+          ctx.fillRect(bx + bw * 0.47, by - 96, bw * 0.06, 48);
+        } else if (style === "artdeco") {
+          ctx.fillRect(bx + bw * 0.14, by - 22, bw * 0.72, 24);
+          ctx.fillRect(bx + bw * 0.28, by - 46, bw * 0.44, 26);
+          ctx.beginPath();
+          ctx.moveTo(bx + bw * 0.36, by - 46);
+          ctx.lineTo(bx + bw * 0.50, by - 118);
+          ctx.lineTo(bx + bw * 0.64, by - 46);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      function renderWorldSage(t, presence, state, camX) {
+        if (presence <= 0.004) return;
+        const p = state.palette;
+        const riseShift = (1 - presence) * 380;
+        const baseY = 1040 + riseShift;
+
+        ctx.save();
+        ctx.globalAlpha = clamp01(presence * 1.15);
+
+        // 1. Minimalist flat-bottom drifting cloud silhouettes
+        ctx.fillStyle = p.orbCore;
+        ctx.globalAlpha = clamp01(presence * 0.48);
+        for (let i = 0; i < sageClouds.length; i++) {
+          const c = sageClouds[i];
+          const wrapW = WIDTH + 260;
+          const cx = ((c.baseX + t * c.speed + camX * 0.22 + 130) % wrapW) - 130;
+          const cy = c.y + riseShift * 0.35;
+          const s = c.scale;
+
+          ctx.beginPath();
+          ctx.moveTo(cx - 72 * s, cy + 14 * s);
+          ctx.lineTo(cx + 72 * s, cy + 14 * s);
+          ctx.arc(cx + 38 * s, cy + 2 * s, 14 * s, 0, Math.PI * 2);
+          ctx.arc(cx + 8 * s, cy - 8 * s, 22 * s, 0, Math.PI * 2);
+          ctx.arc(cx - 24 * s, cy - 10 * s, 25 * s, 0, Math.PI * 2);
+          ctx.arc(cx - 48 * s, cy + 2 * s, 14 * s, 0, Math.PI * 2);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // 2. Far misty Art Deco towers
+        ctx.globalAlpha = clamp01(presence * 1.15);
+        ctx.fillStyle = p.farSilhouette;
+        for (let i = 0; i < sageFarTowers.length; i++) {
+          const b = sageFarTowers[i];
+          drawArtDecoBuilding(b.x + camX * 0.28, baseY, b.w, b.h, b.style);
+        }
+
+        // 3. Mid-ground metropolis towers + kinetic architectural beacon highlights
+        ctx.fillStyle = p.midSilhouette;
+        for (let i = 0; i < sageMidTowers.length; i++) {
+          const b = sageMidTowers[i];
+          const bx = b.x + camX * 0.58;
+          drawArtDecoBuilding(bx, baseY, b.w, b.h, b.style);
+
+          // Subtle ascending vertical architectural light strip
+          const elevatorY = baseY - 30 - ((t * 36 + i * 55) % (b.h - 45));
+          ctx.fillStyle = p.orbCore;
+          ctx.globalAlpha = clamp01(presence * 0.38);
+          ctx.fillRect(bx + b.w * 0.46, elevatorY, b.w * 0.08, 16);
+          ctx.globalAlpha = clamp01(presence * 1.15);
+          ctx.fillStyle = p.midSilhouette;
+        }
+
+        // 4. Foreground dark sage-green skyline base
+        ctx.fillStyle = p.foreSilhouette;
+        for (let i = 0; i < sageForeTowers.length; i++) {
+          const b = sageForeTowers[i];
+          const bx = b.x + camX * 0.95;
+          ctx.fillRect(bx, baseY - b.h, b.w, b.h + 260);
+        }
+
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // WORLD 4 (00:45 - 01:00): TURQUOISE CYAN
+      // Giant rotating Ferris wheel on left + grand suspension bridge on right
+      // with moving commuter vehicles & aquatic skyline towers
+      // -----------------------------------------------------------------------
+      const cyanSkyline = [
+        { x: -20, w: 72, h: 270, layer: "far" },
+        { x: 52, w: 86, h: 345, layer: "far" },
+        { x: 140, w: 78, h: 295, layer: "far" },
+        { x: 245, w: 84, h: 325, layer: "far" },
+        { x: 340, w: 74, h: 275, layer: "far" },
+        { x: 430, w: 88, h: 365, layer: "far" },
+        { x: 525, w: 76, h: 315, layer: "far" },
+        { x: 605, w: 96, h: 425, layer: "far" }
+      ];
+
+      function renderWorldCyan(t, presence, state, camX) {
+        if (presence <= 0.004) return;
+        const p = state.palette;
+        const riseEase = easeOutCubic(presence);
+        const riseShift = (1 - riseEase) * 360;
+        const horizonY = 1020 + riseShift;
+
+        ctx.save();
+        ctx.globalAlpha = clamp01(presence * 1.15);
+
+        // 1. Drifting clean vector clouds in upper turquoise sky
+        ctx.fillStyle = p.orbCore;
+        ctx.globalAlpha = clamp01(presence * 0.42);
+        const cyanClouds = [
+          { bx: 120, y: 325, s: 1.0, sp: 5.5 },
+          { bx: 565, y: 350, s: 0.85, sp: 4.5 }
+        ];
+        for (let i = 0; i < cyanClouds.length; i++) {
+          const c = cyanClouds[i];
+          const wrapW = WIDTH + 240;
+          const cx = ((c.bx + t * c.sp + camX * 0.2 + 120) % wrapW) - 120;
+          const cy = c.y + riseShift * 0.3;
+          ctx.beginPath();
+          ctx.moveTo(cx - 68 * c.s, cy + 12 * c.s);
+          ctx.lineTo(cx + 68 * c.s, cy + 12 * c.s);
+          ctx.arc(cx + 32 * c.s, cy, 14 * c.s, 0, Math.PI * 2);
+          ctx.arc(cx, cy - 9 * c.s, 22 * c.s, 0, Math.PI * 2);
+          ctx.arc(cx - 32 * c.s, cy, 16 * c.s, 0, Math.PI * 2);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // 2. Distant cyan cityscape towers
+        ctx.globalAlpha = clamp01(presence * 1.15);
+        ctx.fillStyle = p.farSilhouette;
+        for (let i = 0; i < cyanSkyline.length; i++) {
+          const b = cyanSkyline[i];
+          const bx = b.x + camX * 0.3;
+          ctx.fillRect(bx, horizonY - b.h, b.w, b.h + 260);
+        }
+
+        // 3. Giant Rotating Ferris Wheel on Left Skyline
+        const wheelX = 215 + camX * 0.55;
+        const wheelY = 735 + riseShift;
+        const outerR = 148;
+        const innerR = 128;
+        const spokeCount = 24;
+        const spinAngle = t * 0.28; // Steady continuous angular rotation
+
+        // A-Frame structural support legs
+        ctx.strokeStyle = p.nearSilhouette;
+        ctx.lineWidth = 9;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(wheelX - 78, horizonY);
+        ctx.lineTo(wheelX, wheelY);
+        ctx.lineTo(wheelX + 78, horizonY);
+        ctx.stroke();
+
+        // Radial tension spokes
+        ctx.strokeStyle = p.midSilhouette;
+        ctx.lineWidth = 1.8;
+        for (let i = 0; i < spokeCount; i++) {
+          const a = spinAngle + (i * Math.PI * 2) / spokeCount;
+          ctx.beginPath();
+          ctx.moveTo(wheelX, wheelY);
+          ctx.lineTo(wheelX + Math.cos(a) * outerR, wheelY + Math.sin(a) * outerR);
+          ctx.stroke();
+        }
+
+        // Outer & inner concentric structural rims
+        ctx.strokeStyle = p.nearSilhouette;
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.arc(wheelX, wheelY, outerR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(wheelX, wheelY, innerR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // 24 Passenger Gondola Capsules staying upright around the rim
+        ctx.fillStyle = p.nearSilhouette;
+        for (let i = 0; i < spokeCount; i++) {
+          const a = spinAngle + (i * Math.PI * 2) / spokeCount;
+          const gx = wheelX + Math.cos(a) * (outerR + 6);
+          const gy = wheelY + Math.sin(a) * (outerR + 6);
+          drawRoundedRect(gx - 6, gy - 4, 12, 8, 4);
+          ctx.fill();
+        }
+
+        // Hub axle
+        ctx.beginPath();
+        ctx.arc(wheelX, wheelY, 13, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 4. Grand Suspension Bridge on Right Skyline
+        const bOffsetX = camX * 0.72;
+        const leftTowerX = 395 + bOffsetX;
+        const rightTowerX = 635 + bOffsetX;
+        const towerTopY = horizonY - 235;
+        const deckY = horizonY - 82;
+
+        // Catenary main suspension cables
+        ctx.strokeStyle = p.nearSilhouette;
+        ctx.lineWidth = 3.6;
+
+        // Center main span
+        ctx.beginPath();
+        ctx.moveTo(leftTowerX, towerTopY + 14);
+        ctx.quadraticCurveTo((leftTowerX + rightTowerX) * 0.5, deckY - 12, rightTowerX, towerTopY + 14);
+        ctx.stroke();
+
+        // Left & right side spans
+        ctx.beginPath();
+        ctx.moveTo(270 + bOffsetX, deckY + 6);
+        ctx.quadraticCurveTo(335 + bOffsetX, deckY - 18, leftTowerX, towerTopY + 14);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(rightTowerX, towerTopY + 14);
+        ctx.quadraticCurveTo(695 + bOffsetX, deckY - 18, 750 + bOffsetX, deckY + 6);
+        ctx.stroke();
+
+        // Vertical suspender cables
+        ctx.lineWidth = 1.4;
+        const hangers = 14;
+        for (let i = 1; i < hangers; i++) {
+          const u = i / hangers;
+          const hx = lerp(leftTowerX, rightTowerX, u);
+          const p0y = towerTopY + 14;
+          const p1y = deckY - 12;
+          const cableY = (1 - u) * (1 - u) * p0y + 2 * (1 - u) * u * p1y + u * u * p0y;
+          ctx.beginPath();
+          ctx.moveTo(hx, cableY);
+          ctx.lineTo(hx, deckY);
+          ctx.stroke();
+        }
+
+        // Bridge road deck truss
+        ctx.fillStyle = p.foreSilhouette;
+        ctx.fillRect(265 + bOffsetX, deckY, 490, 12);
+
+        // Moving minimalist commuter vehicle silhouettes crossing the bridge deck
+        for (let c = 0; c < 4; c++) {
+          const dir = c % 2 === 0 ? 1 : -1;
+          const spanW = 460;
+          const prog = ((t * (0.14 + c * 0.025) + c * 0.27) % 1);
+          const carX = dir === 1
+            ? 275 + bOffsetX + prog * spanW
+            : 275 + bOffsetX + (1 - prog) * spanW;
+          const carY = deckY - 5;
+
+          ctx.fillStyle = p.foreSilhouette;
+          drawRoundedRect(carX - 8, carY, 16, 5, 2);
+          ctx.fill();
+
+          // Tiny glowing headlight dot
+          ctx.fillStyle = p.orbCore;
+          ctx.fillRect(dir === 1 ? carX + 6 : carX - 8, carY + 1.5, 2.5, 2);
+        }
+
+        // Twin Suspension Bridge Towers
+        const bridgeTowers = [leftTowerX, rightTowerX];
+        ctx.fillStyle = p.foreSilhouette;
+        for (let i = 0; i < bridgeTowers.length; i++) {
+          const tx = bridgeTowers[i];
+          const tw = 28;
+          ctx.fillRect(tx - tw * 0.5, towerTopY, 8, horizonY - towerTopY + 260);
+          ctx.fillRect(tx + tw * 0.5 - 8, towerTopY, 8, horizonY - towerTopY + 260);
+          ctx.fillRect(tx - tw * 0.5 - 2, towerTopY + 12, tw + 4, 11);
+          ctx.fillRect(tx - tw * 0.5 - 2, towerTopY + 52, tw + 4, 10);
+          ctx.fillRect(tx - tw * 0.5 - 3, deckY - 6, tw + 6, 18);
+
+          // Spire finial
+          ctx.beginPath();
+          ctx.moveTo(tx - 10, towerTopY);
+          ctx.lineTo(tx, towerTopY - 16);
+          ctx.lineTo(tx + 10, towerTopY);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // 5. Foreground dark-teal cityscape silhouettes & waterfront embankment
+        ctx.fillStyle = p.foreSilhouette;
+        const cyanForeBuildings = [
+          { x: -20, w: 86, h: 175 },
+          { x: 64, w: 94, h: 245 },
+          { x: 156, w: 84, h: 165 },
+          { x: 240, w: 88, h: 210 },
+          { x: 470, w: 82, h: 185 },
+          { x: 650, w: 92, h: 295 }
+        ];
+        for (let i = 0; i < cyanForeBuildings.length; i++) {
+          const fb = cyanForeBuildings[i];
+          ctx.fillRect(fb.x + camX * 0.9, horizonY - fb.h, fb.w, fb.h + 260);
+        }
+        ctx.fillRect(-20, horizonY - 12, WIDTH + 40, 280);
+
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // CENTERED UPPER-SKY PILL BADGE WITH SMOOTH KINETIC TYPOGRAPHY MORPH
+      // -----------------------------------------------------------------------
+      function renderWorldPillBadge(t, state) {
+        const p = state.palette;
+        const introEase = easeOutCubic(clamp01(t / 1.1));
+        const pillW = 356;
+        const pillH = 60;
+        const pillX = (WIDTH - pillW) * 0.5;
+        const pillY = lerp(54, 92, introEase) + Math.sin(t * 0.8) * 2.5;
+
+        ctx.save();
+        ctx.globalAlpha = introEase;
+
+        // Pill container matching reference style
+        ctx.fillStyle = p.pillBg;
+        drawRoundedRect(pillX, pillY, pillW, pillH, pillH * 0.5);
+        ctx.fill();
+
+        ctx.strokeStyle = p.pillBorder;
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+
+        // Clip inner text area for smooth vertical cross-slide morphs
+        drawRoundedRect(pillX + 12, pillY + 4, pillW - 24, pillH - 8, 24);
+        ctx.clip();
+
+        ctx.font = "800 25px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#FFFFFF";
+
+        const centerX = WIDTH * 0.5;
+        const centerY = pillY + pillH * 0.5 + 1;
+        const slideDist = 28;
+
+        if (t >= 12.5 && t <= 16.5) {
+          const m = state.m01;
+          ctx.globalAlpha = introEase * (1 - m);
+          ctx.fillText(WORLDS[0].name, centerX, centerY - m * slideDist);
+          ctx.globalAlpha = introEase * m;
+          ctx.fillText(WORLDS[1].name, centerX, centerY + (1 - m) * slideDist);
+        } else if (t >= 27.5 && t <= 31.5) {
+          const m = state.m12;
+          ctx.globalAlpha = introEase * (1 - m);
+          ctx.fillText(WORLDS[1].name, centerX, centerY - m * slideDist);
+          ctx.globalAlpha = introEase * m;
+          ctx.fillText(WORLDS[2].name, centerX, centerY + (1 - m) * slideDist);
+        } else if (t >= 42.5 && t <= 46.5) {
+          const m = state.m23;
+          ctx.globalAlpha = introEase * (1 - m);
+          ctx.fillText(WORLDS[2].name, centerX, centerY - m * slideDist);
+          ctx.globalAlpha = introEase * m;
+          ctx.fillText(WORLDS[3].name, centerX, centerY + (1 - m) * slideDist);
+        } else {
+          let activeTitle = WORLDS[0].name;
+          if (t > 44.5) activeTitle = WORLDS[3].name;
+          else if (t > 29.5) activeTitle = WORLDS[2].name;
+          else if (t > 14.5) activeTitle = WORLDS[1].name;
+          ctx.fillText(activeTitle, centerX, centerY);
+        }
+
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // FIXED TOP PROGRESS BAR (`y = 0, h = 6px`) & RUNNING TIMER (`00:00 / 01:00`)
+      // -----------------------------------------------------------------------
+      function formatTimer(elapsedSec) {
+        const clamped = Math.min(TOTAL_SECONDS, Math.max(0, Math.floor(elapsedSec + 1e-6)));
+        const mins = String(Math.floor(clamped / 60)).padStart(2, "0");
+        const secs = String(clamped % 60).padStart(2, "0");
+        return `${mins}:${secs} / 01:00`;
+      }
+
+      function renderTopHUD(elapsedSec, progressRatio, state) {
+        // Subtle translucent track at y = 0, height = 6px
+        ctx.fillStyle = "rgba(0, 0, 0, 0.34)";
+        ctx.fillRect(0, 0, WIDTH, 6);
+
+        // Luminous progress fill bar
+        ctx.fillStyle = state.palette.accentBar;
+        ctx.fillRect(0, 0, WIDTH * clamp01(progressRatio), 6);
+
+        // Running timer at x = 692, y = 34 (right-aligned) with crisp drop shadow
+        ctx.save();
+        ctx.font = "700 20px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
+        ctx.shadowBlur = 6;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 2;
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillText(formatTimer(elapsedSec), 692, 34);
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // MASTER FRAME RENDERER (24 FPS, 60.0 SECONDS / 1440 FRAMES)
+      // -----------------------------------------------------------------------
+      function renderFrame(frameIndex) {
+        const clampedFrame = Math.min(TOTAL_FRAMES, Math.max(0, frameIndex));
+        const t = clampedFrame / FPS;
+        const progressRatio = clampedFrame / TOTAL_FRAMES;
+
+        // Pure AMOLED black base clear
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Continuous subtle horizontal camera drift
+        const camX = Math.sin((t / TOTAL_SECONDS) * Math.PI * 2) * 24;
+        const state = getTimelineState(t);
+
+        // 1. Continuous Atmospheric Sky & Celestial Sun/Moon
+        renderAtmosphereAndOrb(t, state, camX);
+
+        // 2. Four Morphing Vector Silhouette Worlds
+        renderWorldGold(t, state.w[0], state, camX);
+        renderWorldFantasy(t, state.w[1], state, camX);
+        renderWorldSage(t, state.w[2], state, camX);
+        renderWorldCyan(t, state.w[3], state, camX);
+
+        // 3. Upper-Sky Centered Theme Pill Badge
+        renderWorldPillBadge(t, state);
+
+        // 4. Fixed Top Progress Bar & Running Timer (`00:00 / 01:00`)
+        renderTopHUD(t, progressRatio, state);
+      }
+
+      // -----------------------------------------------------------------------
+      // LOCKED 24 FPS DELTA-TIME ACCUMULATION LOOP
+      // -----------------------------------------------------------------------
+      let currentFrame = 0;
+      let lastTimestamp = null;
+      let accumulator = 0;
+
+      function tick(timestamp) {
+        if (lastTimestamp === null) {
+          lastTimestamp = timestamp;
+          renderFrame(0);
+        }
+
+        const delta = timestamp - lastTimestamp;
+        lastTimestamp = timestamp;
+        accumulator += delta;
+
+        if (accumulator >= FRAME_INTERVAL) {
+          const steps = Math.floor(accumulator / FRAME_INTERVAL);
+          accumulator %= FRAME_INTERVAL;
+
+          // Seamless loop after holding exact 01:00 / 01:00 completion frame
+          currentFrame = (currentFrame + steps) % (TOTAL_FRAMES + 1);
+          renderFrame(currentFrame);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      window.addEventListener("load", () => {
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

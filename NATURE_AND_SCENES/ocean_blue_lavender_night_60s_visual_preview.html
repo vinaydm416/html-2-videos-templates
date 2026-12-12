@@ -1,0 +1,869 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Ocean Blue & Lavender Night — 60s Visual Preview</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000000;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    canvas {
+      display: block;
+      background: #000000;
+      max-width: 100vw;
+      max-height: 100vh;
+      object-fit: contain;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const canvas = document.getElementById("stage");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      // Exact 9:16 vertical 720p resolution
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      canvas.width = WIDTH;
+      canvas.height = HEIGHT;
+
+      // Locked 24 FPS & exact 60-second duration (1440 frames)
+      const FPS = 24;
+      const FRAME_INTERVAL = 1000 / FPS;
+      const TOTAL_SECONDS = 60.0;
+      const TOTAL_FRAMES = FPS * TOTAL_SECONDS;
+
+      // -----------------------------------------------------------------------
+      // MATH, EASING & COLOR INTERPOLATION UTILITIES
+      // -----------------------------------------------------------------------
+      const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const smoothstep = (e0, e1, x) => {
+        const t = clamp01((x - e0) / (e1 - e0));
+        return t * t * (3 - 2 * t);
+      };
+      const easeInOutCubic = (t) => {
+        const x = clamp01(t);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      };
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp01(t), 3);
+
+      function hexToRgb(hex) {
+        const clean = hex.replace("#", "");
+        const num = parseInt(clean, 16);
+        return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+      }
+
+      function mixColor(hexA, hexB, t, alpha = 1) {
+        const k = clamp01(t);
+        const a = hexToRgb(hexA);
+        const b = hexToRgb(hexB);
+        const r = Math.round(lerp(a[0], b[0], k));
+        const g = Math.round(lerp(a[1], b[1], k));
+        const bl = Math.round(lerp(a[2], b[2], k));
+        return alpha < 1 ? `rgba(${r},${g},${bl},${alpha.toFixed(3)})` : `rgb(${r},${g},${bl})`;
+      }
+
+      function drawRoundedRect(x, y, w, h, r) {
+        const rad = Math.min(r, w * 0.5, h * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(x + rad, y);
+        ctx.lineTo(x + w - rad, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+        ctx.lineTo(x + w, y + h - rad);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+        ctx.lineTo(x + rad, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+        ctx.lineTo(x, y + rad);
+        ctx.quadraticCurveTo(x, y, x + rad, y);
+        ctx.closePath();
+      }
+
+      // -----------------------------------------------------------------------
+      // DUAL-THEME PALETTE DEFINITIONS ("Ocean Blue" vs "Lavender Night")
+      // -----------------------------------------------------------------------
+      const PALETTE = {
+        ocean: {
+          skyTop: "#1B68B8",
+          skyMid: "#3E91DF",
+          skyHorizon: "#89C9FA",
+          cloudFill: "#BEE3FF",
+          orbCore: "#F7FCFF",
+          orbHalo: "#BCE2FF",
+          farLayer: "#2C7BC6",
+          midLayer: "#195FA8",
+          nearLayer: "#0B437E",
+          bridgeMain: "#104A87",
+          bridgeAccent: "#2A74BE",
+          waterTop: "#1963AD",
+          waterBottom: "#093463",
+          waterReflect: "#E4F5FF",
+          pillFill: "#08294D",
+          pillBorder: "#7CC2FA",
+          pillText: "#FFFFFF",
+          windowLit: "#D4EEFF"
+        },
+        lavender: {
+          skyTop: "#4937AC",
+          skyMid: "#705ED6",
+          skyHorizon: "#A99BF9",
+          cloudFill: "#C7BDFC",
+          orbCore: "#E8E2FF",
+          orbHalo: "#B2A4FA",
+          farLayer: "#614FC4",
+          midLayer: "#4736A8",
+          nearLayer: "#2D207C",
+          wheelMain: "#24186B",
+          wheelRim: "#4231A3",
+          waterTop: "#33258A",
+          waterBottom: "#1C1357",
+          waterReflect: "#CFC6FF",
+          pillFill: "#1E1559",
+          pillBorder: "#ABA0FA",
+          pillText: "#FFFFFF",
+          windowLit: "#DCD5FF"
+        }
+      };
+
+      // -----------------------------------------------------------------------
+      // ARCHITECTURAL SKYLINE DATA (CLEAN FLAT-VECTOR SILHOUETTES)
+      // -----------------------------------------------------------------------
+      // Back distant skyline buildings (parallax factor 0.25)
+      const farBuildings = [
+        { x: -40, w: 68, h: 240, spire: 0, slant: 0 },
+        { x: 24, w: 82, h: 330, spire: 48, slant: 0 },
+        { x: 102, w: 74, h: 270, spire: 0, slant: 0 },
+        { x: 172, w: 94, h: 375, spire: 55, slant: 0 },
+        { x: 262, w: 78, h: 295, spire: 0, slant: 0 },
+        { x: 336, w: 86, h: 345, spire: 34, slant: 0 },
+        { x: 418, w: 76, h: 280, spire: 0, slant: 0 },
+        { x: 490, w: 92, h: 360, spire: 42, slant: 0 },
+        { x: 578, w: 84, h: 430, spire: 0, slant: 1 }, // Tall slender Shard-inspired spire
+        { x: 658, w: 88, h: 310, spire: 28, slant: 0 },
+        { x: 740, w: 80, h: 265, spire: 0, slant: 0 }
+      ];
+
+      // Mid-ground architectural towers (parallax factor 0.55)
+      const midBuildings = [
+        { x: -30, w: 76, h: 210, crown: "flat", winCols: 3, winRows: 8 },
+        { x: 42, w: 88, h: 285, crown: "step", winCols: 4, winRows: 11 },
+        { x: 126, w: 72, h: 220, crown: "flat", winCols: 3, winRows: 8 },
+        { x: 194, w: 96, h: 315, crown: "spire", winCols: 4, winRows: 12 },
+        { x: 286, w: 80, h: 245, crown: "flat", winCols: 3, winRows: 9 },
+        { x: 362, w: 90, h: 290, crown: "step", winCols: 4, winRows: 11 },
+        { x: 448, w: 78, h: 235, crown: "flat", winCols: 3, winRows: 9 },
+        { x: 522, w: 94, h: 330, crown: "spire", winCols: 4, winRows: 13 },
+        { x: 612, w: 86, h: 270, crown: "step", winCols: 4, winRows: 10 },
+        { x: 694, w: 84, h: 225, crown: "flat", winCols: 3, winRows: 8 }
+      ];
+
+      // Foreground silhouettes (parallax factor 1.0)
+      const nearBuildings = [
+        { x: -20, w: 85, h: 175, winCols: 3, winRows: 6 },
+        { x: 60, w: 95, h: 215, winCols: 4, winRows: 8 },
+        { x: 150, w: 78, h: 155, winCols: 3, winRows: 5 },
+        { x: 224, w: 102, h: 195, winCols: 4, winRows: 7 },
+        { x: 322, w: 88, h: 165, winCols: 3, winRows: 6 },
+        { x: 406, w: 96, h: 205, winCols: 4, winRows: 7 },
+        { x: 498, w: 84, h: 160, winCols: 3, winRows: 5 },
+        { x: 578, w: 104, h: 220, winCols: 4, winRows: 8 },
+        { x: 678, w: 85, h: 170, winCols: 3, winRows: 6 }
+      ];
+
+      // Clean geometric cloud silhouettes
+      const clouds = [
+        { baseX: 115, y: 315, scale: 1.05, speed: 5.5 },
+        { baseX: 545, y: 275, scale: 0.85, speed: 4.2 },
+        { baseX: 340, y: 375, scale: 0.72, speed: 6.4 },
+        { baseX: 660, y: 350, scale: 0.90, speed: 4.8 }
+      ];
+
+      // -----------------------------------------------------------------------
+      // SCENE RENDERING MODULES
+      // -----------------------------------------------------------------------
+
+      // 1. Sky Gradient & Celestial Sun/Moon Orb
+      function renderSkyAndOrb(t, themeMix, horizonY, panX) {
+        const skyTop = mixColor(PALETTE.ocean.skyTop, PALETTE.lavender.skyTop, themeMix);
+        const skyMid = mixColor(PALETTE.ocean.skyMid, PALETTE.lavender.skyMid, themeMix);
+        const skyHor = mixColor(PALETTE.ocean.skyHorizon, PALETTE.lavender.skyHorizon, themeMix);
+
+        const grad = ctx.createLinearGradient(0, 0, 0, horizonY);
+        grad.addColorStop(0.0, skyTop);
+        grad.addColorStop(0.55, skyMid);
+        grad.addColorStop(1.0, skyHor);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, WIDTH, horizonY + 4);
+
+        // Celestial orb trajectory: rises gracefully during Act 1, glides into nocturnal position
+        const orbX = lerp(495, 252, smoothstep(18, 32, t)) + panX * 0.15;
+        const orbBaseY = lerp(460, 395, smoothstep(0, 20, t)) + lerp(0, 125, smoothstep(20, 32, t));
+        const orbY = orbBaseY + Math.sin(t * 0.45) * 6;
+        const orbRadius = lerp(64, 58, themeMix);
+
+        const haloColor = mixColor(PALETTE.ocean.orbHalo, PALETTE.lavender.orbHalo, themeMix);
+        const coreColor = mixColor(PALETTE.ocean.orbCore, PALETTE.lavender.orbCore, themeMix);
+        const pulse = 1 + Math.sin(t * 1.4) * 0.035;
+
+        // Soft concentric atmospheric halo rings (clean vector geometry, zero particles)
+        ctx.save();
+        ctx.fillStyle = haloColor;
+        ctx.globalAlpha = 0.14;
+        ctx.beginPath();
+        ctx.arc(orbX, orbY, orbRadius * 1.85 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = 0.24;
+        ctx.beginPath();
+        ctx.arc(orbX, orbY, orbRadius * 1.38 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp celestial disc
+        ctx.globalAlpha = 0.98;
+        ctx.fillStyle = coreColor;
+        ctx.beginPath();
+        ctx.arc(orbX, orbY, orbRadius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        return { orbX, orbY };
+      }
+
+      // 2. Clean Flat-Vector Drifting Cloud Silhouettes
+      function renderClouds(t, themeMix, panX) {
+        const cloudCol = mixColor(PALETTE.ocean.cloudFill, PALETTE.lavender.cloudFill, themeMix);
+        ctx.save();
+        ctx.fillStyle = cloudCol;
+        ctx.globalAlpha = lerp(0.45, 0.32, themeMix);
+
+        for (let i = 0; i < clouds.length; i++) {
+          const c = clouds[i];
+          const wrapW = WIDTH + 260;
+          const cx = ((c.baseX + t * c.speed + panX * 0.2 + 130) % wrapW) - 130;
+          const cy = c.y;
+          const s = c.scale;
+
+          ctx.beginPath();
+          ctx.moveTo(cx - 75 * s, cy + 16 * s);
+          ctx.lineTo(cx + 75 * s, cy + 16 * s);
+          ctx.arc(cx + 42 * s, cy + 2 * s, 16 * s, 0, Math.PI * 2);
+          ctx.arc(cx + 12 * s, cy - 8 * s, 24 * s, 0, Math.PI * 2);
+          ctx.arc(cx - 22 * s, cy - 12 * s, 28 * s, 0, Math.PI * 2);
+          ctx.arc(cx - 50 * s, cy + 2 * s, 16 * s, 0, Math.PI * 2);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // 3. Far & Mid Architectural Skyline Layers + Kinetic Window Grid Waves
+      function renderSkylineLayer(buildings, baseY, colorHex, offsetX, elevationScale, windowPhase, windowLitHex, isNightActive) {
+        ctx.save();
+        ctx.fillStyle = colorHex;
+
+        for (let i = 0; i < buildings.length; i++) {
+          const b = buildings[i];
+          const bx = b.x + offsetX;
+          const bh = b.h * elevationScale;
+          const by = baseY - bh;
+
+          if (b.slant === 1) {
+            // Iconic tapered triangular spire (Shard silhouette from Lavender Night reference)
+            ctx.beginPath();
+            ctx.moveTo(bx, baseY);
+            ctx.lineTo(bx + b.w * 0.36, by);
+            ctx.lineTo(bx + b.w * 0.50, by - 42 * elevationScale);
+            ctx.lineTo(bx + b.w * 0.64, by);
+            ctx.lineTo(bx + b.w, baseY);
+            ctx.closePath();
+            ctx.fill();
+          } else {
+            ctx.fillRect(bx, by, b.w, bh + 12);
+
+            if (b.crown === "step") {
+              ctx.fillRect(bx + b.w * 0.18, by - 22 * elevationScale, b.w * 0.64, 24 * elevationScale);
+              ctx.fillRect(bx + b.w * 0.34, by - 38 * elevationScale, b.w * 0.32, 18 * elevationScale);
+            } else if (b.crown === "spire" || b.spire > 0) {
+              const spH = (b.spire || 42) * elevationScale;
+              ctx.fillRect(bx + b.w * 0.25, by - 14 * elevationScale, b.w * 0.5, 16 * elevationScale);
+              ctx.beginPath();
+              ctx.moveTo(bx + b.w * 0.47, by - 14 * elevationScale);
+              ctx.lineTo(bx + b.w * 0.50, by - 14 * elevationScale - spH);
+              ctx.lineTo(bx + b.w * 0.53, by - 14 * elevationScale);
+              ctx.closePath();
+              ctx.fill();
+            }
+          }
+
+          // Clean geometric architectural window light sequences during dusk/night
+          if (isNightActive > 0.02 && b.winCols && b.winRows) {
+            const padX = 11;
+            const padY = 18;
+            const usableW = b.w - padX * 2;
+            const usableH = bh - padY * 2;
+            if (usableW > 12 && usableH > 24) {
+              const colStep = usableW / b.winCols;
+              const rowStep = usableH / b.winRows;
+              const winW = Math.max(3, colStep * 0.45);
+              const winH = Math.max(4, rowStep * 0.42);
+
+              ctx.fillStyle = windowLitHex;
+              for (let r = 0; r < b.winRows; r++) {
+                for (let c = 0; c < b.winCols; c++) {
+                  // Deterministic rhythmic wave pattern across façade
+                  const sig = Math.sin(i * 2.1 + r * 0.85 + c * 1.4 + windowPhase);
+                  if (sig > 0.32) {
+                    ctx.globalAlpha = isNightActive * clamp01((sig - 0.32) * 1.8) * 0.55;
+                    ctx.fillRect(
+                      bx + padX + c * colStep + (colStep - winW) * 0.5,
+                      by + padY + r * rowStep,
+                      winW,
+                      winH
+                    );
+                  }
+                }
+              }
+              ctx.globalAlpha = 1;
+              ctx.fillStyle = colorHex;
+            }
+          }
+        }
+        ctx.restore();
+      }
+
+      // 4. Ocean Blue Suspension Bridge (Act 1 hero landmark, retracts cleanly during morph)
+      function renderSuspensionBridge(t, bridgePresence, horizonY, panX) {
+        if (bridgePresence <= 0.005) return;
+
+        // Assembly reveal from 0s to 3.5s, scaled smoothly by bridgePresence
+        const buildProg = easeOutCubic(clamp01(t / 3.5)) * bridgePresence;
+        const offsetX = panX * 0.68;
+        const deckY = horizonY - 46 * buildProg;
+        const leftTowerX = 215 + offsetX;
+        const rightTowerX = 505 + offsetX;
+        const towerTopY = horizonY - 175 * buildProg;
+        const sway = Math.sin(t * 0.9) * 1.8 * buildProg;
+
+        const bridgeCol = PALETTE.ocean.bridgeMain;
+        const cableCol = PALETTE.ocean.bridgeAccent;
+
+        ctx.save();
+        ctx.globalAlpha = clamp01(bridgePresence * 1.2);
+
+        // Main parabolic suspension cables
+        ctx.strokeStyle = cableCol;
+        ctx.lineWidth = 3.2;
+
+        // Center main span catenary
+        ctx.beginPath();
+        ctx.moveTo(leftTowerX, towerTopY + 12);
+        ctx.quadraticCurveTo(
+          (leftTowerX + rightTowerX) * 0.5,
+          deckY - 12 + sway,
+          rightTowerX,
+          towerTopY + 12
+        );
+        ctx.stroke();
+
+        // Left & right anchor spans
+        ctx.beginPath();
+        ctx.moveTo(45 + offsetX, deckY + 6);
+        ctx.quadraticCurveTo(130 + offsetX, deckY - 16, leftTowerX, towerTopY + 12);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(rightTowerX, towerTopY + 12);
+        ctx.quadraticCurveTo(590 + offsetX, deckY - 16, 675 + offsetX, deckY + 6);
+        ctx.stroke();
+
+        // Vertical suspender hangers along center span
+        ctx.lineWidth = 1.4;
+        const hangerCount = 16;
+        for (let i = 1; i < hangerCount; i++) {
+          const u = i / hangerCount;
+          const hx = lerp(leftTowerX, rightTowerX, u);
+          // Quadratic bezier Y at parameter u
+          const p0y = towerTopY + 12;
+          const p1y = deckY - 12 + sway;
+          const p2y = towerTopY + 12;
+          const cableY = (1 - u) * (1 - u) * p0y + 2 * (1 - u) * u * p1y + u * u * p2y;
+
+          ctx.beginPath();
+          ctx.moveTo(hx, cableY);
+          ctx.lineTo(hx, deckY);
+          ctx.stroke();
+        }
+
+        // Bridge road deck truss
+        ctx.fillStyle = bridgeCol;
+        ctx.fillRect(40 + offsetX, deckY, 640, 11);
+
+        // Twin stone/steel suspension towers with architectural portal arches
+        const towers = [leftTowerX, rightTowerX];
+        for (let i = 0; i < towers.length; i++) {
+          const tx = towers[i];
+          const tw = 26;
+          const th = horizonY - towerTopY;
+
+          // Left & right legs of tower
+          ctx.fillStyle = bridgeCol;
+          ctx.fillRect(tx - tw * 0.5, towerTopY, 8, th);
+          ctx.fillRect(tx + tw * 0.5 - 8, towerTopY, 8, th);
+
+          // Crossbeams
+          ctx.fillRect(tx - tw * 0.5 - 2, towerTopY + 10, tw + 4, 10);
+          ctx.fillRect(tx - tw * 0.5 - 2, towerTopY + 46, tw + 4, 9);
+          ctx.fillRect(tx - tw * 0.5 - 3, deckY - 6, tw + 6, 18);
+
+          // Finial cap
+          ctx.beginPath();
+          ctx.moveTo(tx - 10, towerTopY);
+          ctx.lineTo(tx, towerTopY - 14 * buildProg);
+          ctx.lineTo(tx + 10, towerTopY);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      // 5. Lavender Night Giant Rotating Ferris Wheel (London Eye inspired hero landmark)
+      function renderFerrisWheel(t, wheelPresence, horizonY, panX) {
+        if (wheelPresence <= 0.005) return;
+
+        const riseEase = easeOutCubic(wheelPresence);
+        const cx = 310 + panX * 0.62;
+        const baseSupportY = horizonY - 20;
+        const cy = lerp(horizonY + 140, horizonY - 195, riseEase);
+        const outerR = 132 * lerp(0.75, 1.0, riseEase);
+        const innerR = outerR * 0.86;
+        const hubR = 14;
+
+        // Continuous smooth rotation at 24 FPS
+        const spinAngle = t * 0.24;
+
+        ctx.save();
+        ctx.globalAlpha = clamp01(wheelPresence * 1.15);
+
+        // A-frame structural support legs anchored into skyline base
+        ctx.strokeStyle = PALETTE.lavender.wheelMain;
+        ctx.lineWidth = 9;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(cx - 72, baseSupportY);
+        ctx.lineTo(cx, cy);
+        ctx.lineTo(cx + 72, baseSupportY);
+        ctx.stroke();
+
+        // Radial tension spokes (24 spokes)
+        const spokeCount = 24;
+        ctx.strokeStyle = PALETTE.lavender.wheelRim;
+        ctx.lineWidth = 1.6;
+        for (let i = 0; i < spokeCount; i++) {
+          const a = spinAngle + (i * Math.PI * 2) / spokeCount;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(cx + Math.cos(a) * outerR, cy + Math.sin(a) * outerR);
+          ctx.stroke();
+        }
+
+        // Concentric outer & inner structural rims
+        ctx.strokeStyle = PALETTE.lavender.wheelMain;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // 24 Passenger Gondola Capsules attached around the outer rim
+        ctx.fillStyle = PALETTE.lavender.wheelMain;
+        for (let i = 0; i < spokeCount; i++) {
+          const a = spinAngle + (i * Math.PI * 2) / spokeCount;
+          const gx = cx + Math.cos(a) * (outerR + 6);
+          const gy = cy + Math.sin(a) * (outerR + 6);
+
+          ctx.save();
+          ctx.translate(gx, gy);
+          // Gondolas stay upright via gravity as the wheel turns
+          drawRoundedRect(-6.5, -4.5, 13, 9, 4.5);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Central axle hub
+        ctx.fillStyle = PALETTE.lavender.wheelMain;
+        ctx.beginPath();
+        ctx.arc(cx, cy, hubR, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = PALETTE.lavender.orbCore;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // 6. Foreground Organic Harbor Shoreline & Minimalist Gliding Ferry Silhouette
+      function renderHarborAndVessel(t, themeMix, horizonY, panX) {
+        const nearCol = mixColor(PALETTE.ocean.nearLayer, PALETTE.lavender.nearLayer, themeMix);
+
+        // Foreground skyline buildings anchored to harbor embankment
+        renderSkylineLayer(
+          nearBuildings,
+          horizonY - 8,
+          nearCol,
+          panX * 0.95,
+          1.0,
+          t * 1.1,
+          PALETTE.lavender.windowLit,
+          smoothstep(22, 30, t)
+        );
+
+        // Clean sculpted harbor landmass edge with central channel opening
+        ctx.save();
+        ctx.fillStyle = nearCol;
+        ctx.beginPath();
+        ctx.moveTo(-20, horizonY);
+        ctx.lineTo(-20, horizonY - 28);
+        ctx.quadraticCurveTo(140, horizonY - 36, 275, horizonY - 22);
+        ctx.quadraticCurveTo(325, horizonY - 12, 345, horizonY);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(375, horizonY);
+        ctx.quadraticCurveTo(405, horizonY - 15, 455, horizonY - 24);
+        ctx.quadraticCurveTo(590, horizonY - 36, WIDTH + 20, horizonY - 26);
+        ctx.lineTo(WIDTH + 20, horizonY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Sleek minimalist ferry/vessel gliding smoothly along the water horizon
+        const vesselProgress = ((t * 0.028 + 0.15) % 1.3) - 0.15;
+        const vx = lerp(-80, WIDTH + 80, vesselProgress);
+        const vy = horizonY + 18;
+        const hullCol = mixColor("#083363", "#1A1252", themeMix);
+        const cabinCol = mixColor("#CBE8FF", "#D6CEFF", themeMix);
+
+        ctx.save();
+        ctx.translate(vx, vy);
+        // Hull
+        ctx.fillStyle = hullCol;
+        ctx.beginPath();
+        ctx.moveTo(-34, 0);
+        ctx.lineTo(38, 0);
+        ctx.lineTo(30, 8);
+        ctx.lineTo(-28, 8);
+        ctx.closePath();
+        ctx.fill();
+
+        // Upper deck cabin
+        ctx.fillStyle = cabinCol;
+        ctx.globalAlpha = 0.85;
+        drawRoundedRect(-18, -6, 36, 6, 2);
+        ctx.fill();
+
+        // Clean geometric wake line trailing behind vessel
+        ctx.strokeStyle = cabinCol;
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(-34, 6);
+        ctx.lineTo(-105, 6);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 7. Calm Water Basin & Crisp Geometric Light Reflection Bands (Zero noisy waves)
+      function renderCalmWater(t, themeMix, horizonY, orbX) {
+        const waterTop = mixColor(PALETTE.ocean.waterTop, PALETTE.lavender.waterTop, themeMix);
+        const waterBot = mixColor(PALETTE.ocean.waterBottom, PALETTE.lavender.waterBottom, themeMix);
+        const reflectCol = mixColor(PALETTE.ocean.waterReflect, PALETTE.lavender.waterReflect, themeMix);
+
+        const waterH = HEIGHT - horizonY;
+        const wGrad = ctx.createLinearGradient(0, horizonY, 0, HEIGHT);
+        wGrad.addColorStop(0.0, waterTop);
+        wGrad.addColorStop(1.0, waterBot);
+        ctx.fillStyle = wGrad;
+        ctx.fillRect(0, horizonY, WIDTH, waterH);
+
+        // Subtle crisp horizon line
+        ctx.fillStyle = reflectCol;
+        ctx.globalAlpha = 0.25;
+        ctx.fillRect(0, horizonY, WIDTH, 2);
+
+        // Clean geometric horizontal shimmer bands aligned under the celestial orb
+        ctx.save();
+        const bandCount = 16;
+        for (let i = 0; i < bandCount; i++) {
+          const frac = (i + 0.5) / bandCount;
+          const by = horizonY + 12 + Math.pow(frac, 1.18) * (waterH - 24);
+          const baseW = lerp(34, 210, frac);
+          const breathe = Math.sin(t * 1.6 + i * 0.9) * 14;
+          const driftX = Math.cos(t * 1.1 + i * 0.7) * 8;
+          const bw = Math.max(18, baseW + breathe);
+          const bh = lerp(2.2, 5.5, frac);
+
+          ctx.fillStyle = reflectCol;
+          ctx.globalAlpha = lerp(0.55, 0.14, frac) * (0.85 + Math.sin(t * 2.0 + i) * 0.15);
+          drawRoundedRect(orbX + driftX - bw * 0.5, by, bw, bh, bh * 0.5);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // 8. Top-Center Theme Pill Badge ("Ocean Blue" <-> "Lavender Night")
+      function renderThemePillBadge(t, themeMix, overrideLabel, overrideThemeMix) {
+        const effectiveMix = overrideThemeMix !== undefined ? overrideThemeMix : themeMix;
+        const fillCol = mixColor(PALETTE.ocean.pillFill, PALETTE.lavender.pillFill, effectiveMix);
+        const borderCol = mixColor(PALETTE.ocean.pillBorder, PALETTE.lavender.pillBorder, effectiveMix);
+
+        // Kinetic entrance pop-in during first 1.2 seconds
+        const introEase = easeOutCubic(clamp01(t / 1.2));
+        const pillY = lerp(42, 78, introEase);
+        const pillW = 296;
+        const pillH = 54;
+        const pillX = (WIDTH - pillW) * 0.5;
+
+        ctx.save();
+        ctx.globalAlpha = introEase;
+
+        // Crisp pill container
+        ctx.fillStyle = fillCol;
+        drawRoundedRect(pillX, pillY, pillW, pillH, pillH * 0.5);
+        ctx.fill();
+
+        ctx.strokeStyle = borderCol;
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+
+        // Typography inside pill
+        ctx.font = "800 24px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#FFFFFF";
+
+        if (overrideLabel) {
+          ctx.fillText(overrideLabel, WIDTH * 0.5, pillY + pillH * 0.5 + 1);
+        } else if (t >= 23.0 && t <= 27.0) {
+          // Smooth kinetic vertical cross-slide morph between "Ocean Blue" and "Lavender Night"
+          const morphT = easeInOutCubic(clamp01((t - 23.0) / 4.0));
+          ctx.save();
+          drawRoundedRect(pillX + 8, pillY + 4, pillW - 16, pillH - 8, 22);
+          ctx.clip();
+
+          ctx.globalAlpha = introEase * (1 - morphT);
+          ctx.fillText("Ocean Blue", WIDTH * 0.5, pillY + pillH * 0.5 + 1 - morphT * 24);
+
+          ctx.globalAlpha = introEase * morphT;
+          ctx.fillText("Lavender Night", WIDTH * 0.5, pillY + pillH * 0.5 + 1 + (1 - morphT) * 24);
+          ctx.restore();
+        } else {
+          const label = t < 25.0 ? "Ocean Blue" : "Lavender Night";
+          ctx.fillText(label, WIDTH * 0.5, pillY + pillH * 0.5 + 1);
+        }
+
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // FULL SCENE COMPOSITOR FOR A GIVEN STATE
+      // -----------------------------------------------------------------------
+      function renderCityscapeScene(t, themeMix, bridgePresence, wheelPresence, overrideLabel, overridePillMix) {
+        // Gentle continuous camera pan across the 60s sequence
+        const panX = Math.sin((t / TOTAL_SECONDS) * Math.PI * 2) * 26;
+        const horizonY = 860;
+
+        // 1. Sky & Celestial Sun/Moon
+        const { orbX } = renderSkyAndOrb(t, themeMix, horizonY, panX);
+
+        // 2. Drifting Clean Vector Clouds
+        renderClouds(t, themeMix, panX);
+
+        // 3. Far Distant Skyline
+        const farCol = mixColor(PALETTE.ocean.farLayer, PALETTE.lavender.farLayer, themeMix);
+        renderSkylineLayer(
+          farBuildings,
+          horizonY - 12,
+          farCol,
+          panX * 0.32,
+          lerp(0.95, 1.04, themeMix),
+          0,
+          PALETTE.lavender.windowLit,
+          0
+        );
+
+        // 4. Mid-Ground Skyline Towers
+        const midCol = mixColor(PALETTE.ocean.midLayer, PALETTE.lavender.midLayer, themeMix);
+        const nightWindows = smoothstep(22, 31, t) * (overridePillMix !== undefined ? overridePillMix : themeMix);
+        renderSkylineLayer(
+          midBuildings,
+          horizonY - 10,
+          midCol,
+          panX * 0.58,
+          1.0,
+          t * 0.85,
+          PALETTE.lavender.windowLit,
+          nightWindows
+        );
+
+        // 5. Landmark Layer: Suspension Bridge (Ocean Blue) <-> Rotating Ferris Wheel (Lavender Night)
+        renderSuspensionBridge(t, bridgePresence, horizonY, panX);
+        renderFerrisWheel(t, wheelPresence, horizonY, panX);
+
+        // 6. Foreground Harbor & Gliding Vessel
+        renderHarborAndVessel(t, themeMix, horizonY, panX);
+
+        // 7. Calm Water & Geometric Reflection Bands
+        renderCalmWater(t, themeMix, horizonY, orbX);
+
+        // 8. Top-Center Pill Badge
+        renderThemePillBadge(t, themeMix, overrideLabel, overridePillMix);
+      }
+
+      // -----------------------------------------------------------------------
+      // TOP FIXED PROGRESS BAR & RUNNING TIMER HUD (`00:00 / 01:00`)
+      // -----------------------------------------------------------------------
+      function formatTimer(elapsedSec) {
+        const clamped = Math.min(TOTAL_SECONDS, Math.max(0, Math.floor(elapsedSec + 1e-6)));
+        const mins = String(Math.floor(clamped / 60)).padStart(2, "0");
+        const secs = String(clamped % 60).padStart(2, "0");
+        return `${mins}:${secs} / 01:00`;
+      }
+
+      function renderTopHUD(elapsedSec, progressRatio, themeMix) {
+        // Fixed progress bar track at the very top edge (height 6px)
+        ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+        ctx.fillRect(0, 0, WIDTH, 6);
+
+        // Smoothly filling progress indicator
+        const barColor = mixColor("#93D1FF", "#D5CCFF", themeMix);
+        ctx.fillStyle = barColor;
+        ctx.fillRect(0, 0, WIDTH * clamp01(progressRatio), 6);
+
+        // Crisp running timer readout (`00:00 / 01:00`) near top right
+        ctx.save();
+        ctx.font = "700 19px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "top";
+        ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
+        ctx.fillText(formatTimer(elapsedSec), WIDTH - 20, 20);
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // MASTER 60-SECOND CHOREOGRAPHY TIMELINE
+      // -----------------------------------------------------------------------
+      function renderFrame(frameIndex) {
+        const wrappedFrame = frameIndex % TOTAL_FRAMES;
+        const t = wrappedFrame / FPS;
+        const progressRatio = wrappedFrame / TOTAL_FRAMES;
+
+        // Clear pure black background
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Act 1 (0s–20s): Ocean Blue (themeMix = 0)
+        // Act 2 (20s–30s): Seamless morph transition from Ocean Blue -> Lavender Night
+        // Act 3 (30s–50s): Lavender Night (themeMix = 1)
+        // Act 4 (50s–60s): Harmonic Dual-Theme Split Showcase ("Ocean Blue" vs "Lavender Night")
+        const baseThemeMix = easeInOutCubic(smoothstep(20.0, 30.0, t));
+
+        if (t < 50.0) {
+          const bridgePresence = 1.0 - easeInOutCubic(smoothstep(20.0, 26.5, t));
+          const wheelPresence = easeInOutCubic(smoothstep(23.5, 30.0, t));
+          renderCityscapeScene(t, baseThemeMix, bridgePresence, wheelPresence);
+          renderTopHUD(t, progressRatio, baseThemeMix);
+        } else {
+          // 50s–60s: Harmonic vertical split-screen wipe revealing Ocean Blue on the left
+          // alongside Lavender Night on the right (matching the dual-panel reference layout)
+          const splitIn = easeInOutCubic(smoothstep(50.0, 52.8, t));
+          const splitX = lerp(0, WIDTH * 0.5, splitIn);
+
+          // Right / Full Base: Lavender Night
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(splitX, 0, WIDTH - splitX, HEIGHT);
+          ctx.clip();
+          renderCityscapeScene(t, 1.0, 0.0, 1.0, "Lavender Night", 1.0);
+          ctx.restore();
+
+          // Left Split: Ocean Blue sweeping in from left to center
+          if (splitX > 0.5) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(0, 0, splitX, HEIGHT);
+            ctx.clip();
+            renderCityscapeScene(t, 0.0, 1.0, 0.0, "Ocean Blue", 0.0);
+            ctx.restore();
+
+            // Crisp white vertical divider seam
+            ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
+            ctx.fillRect(splitX - 1.5, 0, 3, HEIGHT);
+          }
+
+          renderTopHUD(t, progressRatio, 0.5);
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // LOCKED 24 FPS ANIMATION ENGINE
+      // -----------------------------------------------------------------------
+      let currentFrame = 0;
+      let lastTimestamp = null;
+      let accumulator = 0;
+
+      function tick(timestamp) {
+        if (lastTimestamp === null) {
+          lastTimestamp = timestamp;
+          renderFrame(0);
+        }
+
+        const delta = timestamp - lastTimestamp;
+        lastTimestamp = timestamp;
+        accumulator += delta;
+
+        if (accumulator >= FRAME_INTERVAL) {
+          const steps = Math.floor(accumulator / FRAME_INTERVAL);
+          accumulator %= FRAME_INTERVAL;
+
+          currentFrame = (currentFrame + steps) % TOTAL_FRAMES;
+          renderFrame(currentFrame);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      window.addEventListener("load", () => {
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>
