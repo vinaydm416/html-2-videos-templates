@@ -1,0 +1,1484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Triangular Primitives — Geometric Motion Graphic</title>
+  <style>
+    /* Reset and strict full-viewport layout without scrollbars or borders */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #111317;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Responsive 9:16 vertical container filling viewport cleanly */
+    #stage {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      object-fit: contain;
+      background-color: #F6F4EF;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage" width="720" height="1280"></canvas>
+
+  <script>
+    /**
+     * TRIANGULAR PRIMITIVES — 60-SECOND VERTICAL MOTION GRAPHIC (720 x 1280 @ 24 FPS)
+     * -----------------------------------------------------------------------------
+     * Architecture:
+     * 1. Deterministic 24 FPS Clock & Synchronized Timeline (0.0s -> 60.0s exact)
+     * 2. Easing, Spring Physics & Vector Math Utilities
+     * 3. Faceted Directional Lighting & Mesh Rendering Engine
+     * 4. Five Seamless Narrative Acts:
+     *    - Act 1 (00:00 - 00:10): The Atomic Primitive (Vertices, Edges, Rigidity)
+     *    - Act 2 (00:10 - 00:22): Object Triangulation (Crystal -> Mountain -> Origami Bird)
+     *    - Act 3 (00:22 - 00:36): Subdivision & Resolution (Coarse 8-Tri -> 32 -> 128 -> Smooth Form)
+     *    - Act 4 (00:36 - 00:50): Articulated Character Rigging & Locomotion (Low-Poly Fox)
+     *    - Act 5 (00:50 - 01:00): Unified World & Finale Lockup
+     * 5. Minimal Fixed Top Progress Bar & Synchronized Timer ("00:00 / 01:00")
+     */
+
+    (function () {
+      'use strict';
+
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d');
+
+      // Internal crisp 720x1280 coordinate space
+      const W = 720;
+      const H = 1280;
+
+      // Exact duration & locked 24 FPS timing
+      const DURATION = 60.0;
+      const TARGET_FPS = 24;
+      const FRAME_INTERVAL = 1000 / TARGET_FPS;
+
+      // Editorial Color Palette
+      const PALETTE = {
+        bg: '#F6F4EF',
+        bgWarm: '#EFECE4',
+        ink: '#181A1F',
+        inkMuted: '#5C616E',
+        inkLight: '#9AA0AE',
+        vermilion: '#E84A35',
+        vermilionDark: '#B83221',
+        vermilionLight: '#FF7863',
+        cobalt: '#2B59C3',
+        cobaltDark: '#1C3D8C',
+        cobaltLight: '#5C88EB',
+        amber: '#F2A922',
+        amberDark: '#C4810E',
+        amberLight: '#FFD166',
+        emerald: '#1E8E6E',
+        emeraldDark: '#13614B',
+        emeraldLight: '#47BA99',
+        white: '#FFFFFF',
+        snow: '#FAF9F5',
+        slate: '#2E3440'
+      };
+
+      // ---------------------------------------------------------------------------
+      // MATH & EASING UTILITIES
+      // ---------------------------------------------------------------------------
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a), 0, 1);
+      const smoothstep = (e0, e1, x) => {
+        const t = invLerp(e0, e1, x);
+        return t * t * (3 - 2 * t);
+      };
+
+      const easeInOutCubic = (t) =>
+        t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+      const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+      const easeInCubic = (t) => t * t * t;
+
+      const easeOutQuart = (t) => 1 - Math.pow(1 - t, 4);
+
+      const easeOutBack = (t) => {
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+
+      const easeOutElastic = (t) => {
+        if (t === 0 || t === 1) return t;
+        const c4 = (2 * Math.PI) / 3;
+        return Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * c4) + 1;
+      };
+
+      function hexToRgb(hex) {
+        const clean = hex.replace('#', '');
+        const num = parseInt(clean, 16);
+        return {
+          r: (num >> 16) & 255,
+          g: (num >> 8) & 255,
+          b: num & 255
+        };
+      }
+
+      function shadeColor(hex, factor) {
+        const { r, g, b } = hexToRgb(hex);
+        const adjust = (c) =>
+          clamp(
+            Math.round(factor >= 0 ? c + (255 - c) * factor : c * (1 + factor)),
+            0,
+            255
+          );
+        return `rgb(${adjust(r)}, ${adjust(g)}, ${adjust(b)})`;
+      }
+
+      function mixColors(hexA, hexB, t) {
+        const a = hexToRgb(hexA);
+        const b = hexToRgb(hexB);
+        const r = Math.round(lerp(a.r, b.r, t));
+        const g = Math.round(lerp(a.g, b.g, t));
+        const bl = Math.round(lerp(a.b, b.b, t));
+        return `rgb(${r}, ${g}, ${bl})`;
+      }
+
+      function rotatePt(x, y, cx, cy, angle) {
+        const cos = Math.cos(angle);
+        const sin = Math.sin(angle);
+        const dx = x - cx;
+        const dy = y - cy;
+        return {
+          x: cx + dx * cos - dy * sin,
+          y: cy + dx * sin + dy * cos
+        };
+      }
+
+      // ---------------------------------------------------------------------------
+      // PRIMITIVE & MESH RENDERING HELPERS
+      // ---------------------------------------------------------------------------
+      function drawTriangle(p1, p2, p3, opts = {}) {
+        const {
+          fill = null,
+          stroke = null,
+          lineWidth = 1.5,
+          alpha = 1,
+          shadow = false,
+          join = 'round'
+        } = opts;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+
+        if (shadow) {
+          ctx.shadowColor = 'rgba(24, 26, 31, 0.14)';
+          ctx.shadowBlur = 24;
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = 14;
+        }
+
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.lineTo(p3.x, p3.y);
+        ctx.closePath();
+
+        if (fill) {
+          ctx.fillStyle = fill;
+          ctx.fill();
+        }
+
+        // Reset shadow before stroking so strokes stay razor sharp
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+
+        if (stroke) {
+          ctx.strokeStyle = stroke;
+          ctx.lineWidth = lineWidth;
+          ctx.lineJoin = join;
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      function drawVertexNode(x, y, radius = 6, color = PALETTE.ink, ringColor = PALETTE.bg, alpha = 1) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.beginPath();
+        ctx.arc(x, y, radius + 3, 0, Math.PI * 2);
+        ctx.fillStyle = ringColor;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawMaskedText(text, x, y, progress, opts = {}) {
+        const {
+          font = '700 44px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          color = PALETTE.ink,
+          align = 'center',
+          alpha = 1,
+          slideOffset = 36
+        } = opts;
+
+        if (progress <= 0.001 || alpha <= 0.001) return;
+        const eased = easeOutQuart(clamp(progress, 0, 1));
+
+        ctx.save();
+        ctx.font = font;
+        ctx.textAlign = align;
+        ctx.textBaseline = 'middle';
+
+        const metrics = ctx.measureText(text);
+        const textW = metrics.width + 40;
+        const textH = 74;
+        let clipX = x - textW / 2;
+        if (align === 'left') clipX = x - 10;
+        if (align === 'right') clipX = x - textW + 10;
+
+        ctx.beginPath();
+        ctx.rect(clipX, y - textH / 2, textW, textH);
+        ctx.clip();
+
+        ctx.globalAlpha = clamp(alpha * eased, 0, 1);
+        ctx.fillStyle = color;
+        ctx.fillText(text, x, y + (1 - eased) * slideOffset);
+        ctx.restore();
+      }
+
+      function drawPillTag(label, x, y, progress, bgColor = PALETTE.ink, textColor = PALETTE.bg) {
+        if (progress <= 0.01) return;
+        const p = easeOutBack(clamp(progress, 0, 1));
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(p, p);
+        ctx.font = '700 17px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        const w = ctx.measureText(label).width + 36;
+        const h = 34;
+
+        ctx.beginPath();
+        ctx.roundRect(-w / 2, -h / 2, w, h, 17);
+        ctx.fillStyle = bgColor;
+        ctx.fill();
+
+        ctx.fillStyle = textColor;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, 0, 1);
+        ctx.restore();
+      }
+
+      // Compute facet lighting based on triangle centroid and light position
+      function computeFacetShade(p1, p2, p3, baseHex, lightPos, intensity = 0.35) {
+        const cx = (p1.x + p2.x + p3.x) / 3;
+        const cy = (p1.y + p2.y + p3.y) / 3;
+        // Pseudo-normal from 2D orientation + position relative to light
+        const dx = lightPos.x - cx;
+        const dy = lightPos.y - cy;
+        const dist = Math.hypot(dx, dy) + 1;
+        const nx = dx / dist;
+        const ny = dy / dist;
+
+        // Edge vector orientation gives deterministic facet variation
+        const ex = p2.x - p1.x;
+        const ey = p2.y - p1.y;
+        const elen = Math.hypot(ex, ey) + 1;
+        const facetTilt = (-ey / elen) * nx + (ex / elen) * ny;
+
+        const factor = clamp(facetTilt * intensity + (ny * 0.14), -0.45, 0.45);
+        return shadeColor(baseHex, factor);
+      }
+
+      // ---------------------------------------------------------------------------
+      // AMBIENT DEPTH PARALLAX LAYER (SUBTLE FLOATING GEOMETRIC TRIANGLES)
+      // ---------------------------------------------------------------------------
+      const parallaxTris = [
+        { x: 110, y: 240, size: 28, rot: 0.3, speed: 0.22, depth: 0.4, color: '#E6E2D8' },
+        { x: 615, y: 310, size: 36, rot: 1.1, speed: -0.18, depth: 0.6, color: '#E4DFD3' },
+        { x: 95, y: 780, size: 42, rot: 2.1, speed: 0.15, depth: 0.5, color: '#E8E4DA' },
+        { x: 625, y: 920, size: 30, rot: 0.8, speed: -0.25, depth: 0.7, color: '#E3DEC9' },
+        { x: 160, y: 1120, size: 24, rot: 1.7, speed: 0.2, depth: 0.35, color: '#E8E4DA' },
+        { x: 560, y: 150, size: 22, rot: 2.6, speed: -0.15, depth: 0.45, color: '#E5E0D5' }
+      ];
+
+      function renderParallaxLayer(t, camX, camY, alpha = 1) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha * 0.75;
+        for (let i = 0; i < parallaxTris.length; i++) {
+          const item = parallaxTris[i];
+          const px = item.x - camX * item.depth * 0.35 + Math.sin(t * 0.6 + i) * 10;
+          const py = item.y - camY * item.depth * 0.35 + Math.cos(t * 0.5 + i * 1.3) * 12;
+          const angle = item.rot + t * item.speed;
+
+          const p1 = rotatePt(px, py - item.size, px, py, angle);
+          const p2 = rotatePt(px - item.size * 0.866, py + item.size * 0.5, px, py, angle);
+          const p3 = rotatePt(px + item.size * 0.866, py + item.size * 0.5, px, py, angle);
+
+          drawTriangle(p1, p2, p3, { fill: item.color });
+        }
+        ctx.restore();
+      }
+
+      // ---------------------------------------------------------------------------
+      // ACT 1 (00:00 - 00:10): THE ATOMIC PRIMITIVE
+      // ---------------------------------------------------------------------------
+      function renderAct1(t) {
+        const localT = t; // 0 to 10s
+        const fadeOut = 1 - smoothstep(9.0, 10.0, localT);
+
+        // Camera smooth zoom-in from wide to focused, then gentle pull back
+        const zoomIn = lerp(0.84, 1.04, easeOutCubic(invLerp(0.0, 3.0, localT)));
+        const zoomOut = lerp(1.04, 0.92, easeInOutCubic(invLerp(8.5, 10.0, localT)));
+        const camScale = localT < 8.5 ? zoomIn : zoomOut;
+        const camY = lerp(-30, 0, easeOutCubic(invLerp(0.0, 2.5, localT)));
+
+        renderParallaxLayer(t, 0, camY, fadeOut);
+
+        // Kinetic Header
+        const titleIn = invLerp(0.2, 1.3, localT);
+        const titleOut = 1 - invLerp(8.8, 9.7, localT);
+        drawPillTag('01  /  THE ATOMIC PRIMITIVE', W / 2, 178, titleIn * titleOut, PALETTE.vermilion, PALETTE.white);
+
+        drawMaskedText('TRIANGULAR', W / 2, 245, titleIn, {
+          font: '800 54px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          color: PALETTE.ink,
+          alpha: titleOut
+        });
+        drawMaskedText('PRIMITIVES', W / 2, 305, invLerp(0.4, 1.5, localT), {
+          font: '800 54px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          color: PALETTE.vermilion,
+          alpha: titleOut
+        });
+
+        ctx.save();
+        ctx.translate(W / 2, 660 - camY);
+        ctx.scale(camScale, camScale);
+
+        // Triangle state morphing:
+        // Phase A (0 - 3.5s): Equilateral triangle assembly (vertices -> edges -> solid fill)
+        // Phase B (3.5 - 6.8s): Dynamic morphing (Equilateral -> Right Triangle -> Obtuse -> Acute)
+        // Phase C (6.8 - 10s): Structural rigidity demonstration (internal stress bars & planar lock)
+        const R = 215;
+        const eqA = { x: 0, y: -R };
+        const eqB = { x: -R * 0.866, y: R * 0.5 };
+        const eqC = { x: R * 0.866, y: R * 0.5 };
+
+        // Right triangle vertices
+        const rtA = { x: -155, y: -195 };
+        const rtB = { x: -155, y: 145 };
+        const rtC = { x: 185, y: 145 };
+
+        // Obtuse triangle vertices
+        const obA = { x: 130, y: -155 };
+        const obB = { x: -210, y: 120 };
+        const obC = { x: 195, y: 120 };
+
+        let vA = { ...eqA };
+        let vB = { ...eqB };
+        let vC = { ...eqC };
+
+        if (localT >= 3.2 && localT < 5.2) {
+          const m = easeInOutCubic(invLerp(3.2, 4.6, localT));
+          vA = { x: lerp(eqA.x, rtA.x, m), y: lerp(eqA.y, rtA.y, m) };
+          vB = { x: lerp(eqB.x, rtB.x, m), y: lerp(eqB.y, rtB.y, m) };
+          vC = { x: lerp(eqC.x, rtC.x, m), y: lerp(eqC.y, rtC.y, m) };
+        } else if (localT >= 5.2 && localT < 7.2) {
+          const m = easeInOutCubic(invLerp(5.2, 6.6, localT));
+          vA = { x: lerp(rtA.x, obA.x, m), y: lerp(rtA.y, obA.y, m) };
+          vB = { x: lerp(rtB.x, obB.x, m), y: lerp(rtB.y, obB.y, m) };
+          vC = { x: lerp(rtC.x, obC.x, m), y: lerp(rtC.y, obC.y, m) };
+        } else if (localT >= 7.2) {
+          const m = easeOutElastic(invLerp(7.2, 8.8, localT));
+          vA = { x: lerp(obA.x, eqA.x, m), y: lerp(obA.y, eqA.y, m) };
+          vB = { x: lerp(obB.x, eqB.x, m), y: lerp(obB.y, eqB.y, m) };
+          vC = { x: lerp(obC.x, eqC.x, m), y: lerp(obC.y, eqC.y, m) };
+        }
+
+        // Subtle continuous breathing rotation
+        const rotAngle = Math.sin(localT * 1.15) * 0.08 + easeOutCubic(invLerp(0.3, 2.0, localT)) * Math.PI * 2;
+        const pA = rotatePt(vA.x, vA.y, 0, 0, rotAngle);
+        const pB = rotatePt(vB.x, vB.y, 0, 0, rotAngle);
+        const pC = rotatePt(vC.x, vC.y, 0, 0, rotAngle);
+
+        // Soft geometric drop shadow shape
+        const shadowAlpha = smoothstep(1.2, 2.2, localT) * fadeOut * 0.12;
+        if (shadowAlpha > 0.005) {
+          drawTriangle(
+            { x: pA.x * 0.85, y: 235 },
+            { x: pB.x * 0.9, y: 245 },
+            { x: pC.x * 0.9, y: 245 },
+            { fill: PALETTE.ink, alpha: shadowAlpha }
+          );
+        }
+
+        // Fill reveal
+        const fillProgress = smoothstep(1.1, 2.1, localT) * fadeOut;
+        if (fillProgress > 0.01) {
+          // Split triangle into 3 internal facet planes from centroid to show 3D planar stability
+          const centroid = {
+            x: (pA.x + pB.x + pC.x) / 3,
+            y: (pA.y + pB.y + pC.y) / 3
+          };
+
+          const facetReveal = smoothstep(6.8, 7.8, localT);
+          drawTriangle(pA, pB, pC, {
+            fill: PALETTE.vermilion,
+            alpha: fillProgress,
+            shadow: true
+          });
+
+          if (facetReveal > 0.01) {
+            drawTriangle(pA, pB, centroid, {
+              fill: PALETTE.vermilionLight,
+              alpha: facetReveal * fadeOut * 0.85
+            });
+            drawTriangle(pB, pC, centroid, {
+              fill: PALETTE.vermilionDark,
+              alpha: facetReveal * fadeOut * 0.85
+            });
+            drawTriangle(pC, pA, centroid, {
+              fill: PALETTE.vermilion,
+              alpha: facetReveal * fadeOut * 0.9
+            });
+          }
+        }
+
+        // Progressive edge drawing (0.5s -> 1.5s)
+        const edgeProg = easeInOutCubic(invLerp(0.5, 1.5, localT));
+        if (edgeProg > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = fadeOut;
+          ctx.strokeStyle = PALETTE.ink;
+          ctx.lineWidth = 4;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+
+          const edges = [
+            [pA, pB],
+            [pB, pC],
+            [pC, pA]
+          ];
+
+          edges.forEach(([s, e], idx) => {
+            const segT = clamp(edgeProg * 3 - idx, 0, 1);
+            if (segT > 0) {
+              ctx.beginPath();
+              ctx.moveTo(s.x, s.y);
+              ctx.lineTo(lerp(s.x, e.x, segT), lerp(s.y, e.y, segT));
+              ctx.stroke();
+            }
+          });
+          ctx.restore();
+        }
+
+        // Vertex Nodes (V1, V2, V3) with elastic pop-in
+        const v1Pop = easeOutElastic(invLerp(0.2, 1.0, localT));
+        const v2Pop = easeOutElastic(invLerp(0.4, 1.2, localT));
+        const v3Pop = easeOutElastic(invLerp(0.6, 1.4, localT));
+
+        drawVertexNode(pA.x, pA.y, 9 * v1Pop, PALETTE.ink, PALETTE.bg, fadeOut);
+        drawVertexNode(pB.x, pB.y, 9 * v2Pop, PALETTE.cobalt, PALETTE.bg, fadeOut);
+        drawVertexNode(pC.x, pC.y, 9 * v3Pop, PALETTE.amber, PALETTE.bg, fadeOut);
+
+        ctx.restore();
+
+        // Bottom kinetic callouts explaining the 3 core properties
+        const prop1 = invLerp(2.0, 2.8, localT) * titleOut;
+        const prop2 = invLerp(4.2, 5.0, localT) * titleOut;
+        const prop3 = invLerp(6.8, 7.6, localT) * titleOut;
+
+        const baseY = 1020;
+        if (prop1 > 0.01) {
+          drawMaskedText('3 VERTICES  ·  3 EDGES', W / 2, baseY, prop1, {
+            font: '700 24px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+            color: PALETTE.ink,
+            alpha: titleOut
+          });
+        }
+        if (prop2 > 0.01) {
+          drawMaskedText('ALWAYS PLANAR & RIGID', W / 2, baseY + 46, prop2, {
+            font: '600 21px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+            color: PALETTE.inkMuted,
+            alpha: titleOut
+          });
+        }
+        if (prop3 > 0.01) {
+          drawMaskedText('BUILDING BLOCK OF ALL MESHES', W / 2, baseY + 92, prop3, {
+            font: '700 21px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+            color: PALETTE.cobalt,
+            alpha: titleOut
+          });
+        }
+      }
+
+      // ---------------------------------------------------------------------------
+      // ACT 2 (00:10 - 00:22): OBJECT TRIANGULATION (CRYSTAL -> MOUNTAIN -> BIRD)
+      // ---------------------------------------------------------------------------
+      function renderAct2(t) {
+        const localT = t - 10.0; // 0 to 12s
+        const fadeIn = smoothstep(0.0, 0.8, localT);
+        const fadeOut = 1 - smoothstep(11.0, 12.0, localT);
+        const actAlpha = fadeIn * fadeOut;
+
+        // Smooth camera pan & subtle zoom
+        const camScale = lerp(0.95, 1.03, Math.sin((localT / 12) * Math.PI));
+        const camPanX = Math.sin((localT / 12) * Math.PI * 2) * 18;
+
+        renderParallaxLayer(t, camPanX, 0, actAlpha);
+
+        // Header typography
+        drawPillTag('02  /  OBJECT TRIANGULATION', W / 2, 178, fadeIn * fadeOut, PALETTE.cobalt, PALETTE.white);
+        drawMaskedText('SHAPING COMPLEX FORMS', W / 2, 244, invLerp(0.2, 1.1, localT), {
+          font: '800 42px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          color: PALETTE.ink,
+          alpha: fadeOut
+        });
+
+        // Define a unified 10-triangle faceted topology that morphs cleanly between 3 iconic objects:
+        // Stage 1 (0.0 - 4.0s): Faceted Geometric Crystal / Gem
+        // Stage 2 (4.0 - 8.0s): Low-Poly Alpine Mountain Peak with Snow Cap
+        // Stage 3 (8.0 - 12.0s): Stylized Origami / Low-Poly Soaring Bird
+
+        // Shared 11-vertex topology (relative to center 360, 660)
+        const crystalVerts = [
+          { x: 0, y: -230 },    // 0: Top apex
+          { x: -115, y: -95 },  // 1: Upper left
+          { x: 0, y: -110 },    // 2: Upper center
+          { x: 115, y: -95 },   // 3: Upper right
+          { x: -165, y: 25 },   // 4: Mid far left
+          { x: -55, y: 15 },    // 5: Mid inner left
+          { x: 55, y: 15 },     // 6: Mid inner right
+          { x: 165, y: 25 },    // 7: Mid far right
+          { x: -85, y: 135 },   // 8: Lower left
+          { x: 85, y: 135 },    // 9: Lower right
+          { x: 0, y: 245 }      // 10: Bottom tip
+        ];
+
+        const mountainVerts = [
+          { x: -20, y: -210 },  // 0: Main peak summit
+          { x: -95, y: -90 },   // 1: Snow line left
+          { x: -10, y: -80 },   // 2: Snow line center
+          { x: 75, y: -95 },    // 3: Snow line right
+          { x: -235, y: 165 },  // 4: Far left base
+          { x: -115, y: 35 },   // 5: Left ridge
+          { x: 35, y: 45 },     // 6: Central valley ridge
+          { x: 145, y: -45 },   // 7: Secondary right peak
+          { x: -75, y: 165 },   // 8: Base inner left
+          { x: 105, y: 165 },   // 9: Base inner right
+          { x: 245, y: 165 }    // 10: Far right base
+        ];
+
+        // Dynamic wing flap for Bird stage
+        const flap = Math.sin(localT * 5.5) * 26;
+        const birdVerts = [
+          { x: 195, y: -95 },            // 0: Beak tip
+          { x: 105, y: -115 },           // 1: Crown
+          { x: 115, y: -55 },            // 2: Throat
+          { x: 35, y: -70 },             // 3: Neck back
+          { x: -155, y: -185 + flap },   // 4: Far upper wingtip
+          { x: -25, y: -40 + flap * 0.4 },// 5: Wing root
+          { x: 45, y: 15 },              // 6: Chest
+          { x: -95, y: 95 - flap * 0.5 },// 7: Lower wing / flank
+          { x: -135, y: 20 },            // 8: Tail upper
+          { x: -65, y: 85 },             // 9: Belly
+          { x: -225, y: 115 }            // 10: Tail tip
+        ];
+
+        // 12 triangles connecting the 11 vertices
+        const faces = [
+          { idx: [0, 1, 2], c1: PALETTE.cobaltLight, c2: PALETTE.snow, c3: PALETTE.amberLight },
+          { idx: [0, 2, 3], c1: PALETTE.cobalt, c2: '#E4E8F0', c3: PALETTE.amber },
+          { idx: [1, 4, 5], c1: PALETTE.cobalt, c2: PALETTE.slate, c3: PALETTE.vermilion },
+          { idx: [1, 5, 2], c1: PALETTE.cobaltLight, c2: '#465066', c3: PALETTE.vermilionLight },
+          { idx: [2, 5, 6], c1: PALETTE.cobalt, c2: '#374054', c3: PALETTE.vermilion },
+          { idx: [2, 6, 3], c1: PALETTE.cobaltDark, c2: '#2B3242', c3: PALETTE.vermilionDark },
+          { idx: [3, 6, 7], c1: PALETTE.cobalt, c2: '#5B6782', c3: PALETTE.amber },
+          { idx: [4, 8, 5], c1: PALETTE.cobaltDark, c2: PALETTE.emeraldDark, c3: PALETTE.vermilionDark },
+          { idx: [5, 8, 6], c1: PALETTE.cobalt, c2: PALETTE.emerald, c3: PALETTE.vermilion },
+          { idx: [6, 8, 9], c1: PALETTE.cobaltDark, c2: PALETTE.emeraldDark, c3: PALETTE.amberDark },
+          { idx: [6, 9, 7], c1: PALETTE.cobalt, c2: PALETTE.emerald, c3: PALETTE.vermilion },
+          { idx: [8, 10, 9], c1: PALETTE.cobaltDark, c2: PALETTE.slate, c3: PALETTE.slate }
+        ];
+
+        // Interpolate vertices smoothly across the 3 objects
+        let currentVerts = [];
+        let stageMix1 = 0; // 0 = crystal, 1 = mountain
+        let stageMix2 = 0; // 0 = mountain, 1 = bird
+
+        if (localT < 4.2) {
+          // Crystal entrance with elastic stagger
+          const assemble = easeOutElastic(invLerp(0.0, 1.8, localT));
+          currentVerts = crystalVerts.map((v, i) => ({
+            x: v.x * assemble + Math.sin(localT * 2 + i) * 3,
+            y: v.y * assemble + Math.cos(localT * 1.8 + i) * 3
+          }));
+        } else if (localT < 8.2) {
+          stageMix1 = easeInOutCubic(invLerp(4.2, 6.0, localT));
+          currentVerts = crystalVerts.map((v, i) => ({
+            x: lerp(v.x, mountainVerts[i].x, stageMix1),
+            y: lerp(v.y, mountainVerts[i].y, stageMix1)
+          }));
+        } else {
+          stageMix1 = 1;
+          stageMix2 = easeInOutCubic(invLerp(8.2, 10.0, localT));
+          currentVerts = mountainVerts.map((v, i) => ({
+            x: lerp(v.x, birdVerts[i].x, stageMix2),
+            y: lerp(v.y, birdVerts[i].y, stageMix2)
+          }));
+        }
+
+        // Orbiting directional light source for dynamic facet shading
+        const lightAngle = localT * 0.9;
+        const lightPos = {
+          x: Math.cos(lightAngle) * 260,
+          y: -180 + Math.sin(lightAngle) * 90
+        };
+
+        ctx.save();
+        ctx.translate(W / 2 - camPanX, 650);
+        ctx.scale(camScale, camScale);
+
+        // Ground shadow
+        drawTriangle(
+          { x: -160, y: 270 },
+          { x: 160, y: 270 },
+          { x: 0, y: 295 },
+          { fill: PALETTE.ink, alpha: 0.08 * actAlpha }
+        );
+
+        // Render each faceted triangle
+        faces.forEach((f, idx) => {
+          const p1 = currentVerts[f.idx[0]];
+          const p2 = currentVerts[f.idx[1]];
+          const p3 = currentVerts[f.idx[2]];
+
+          // Color transition across Crystal -> Mountain -> Bird
+          let baseHex = f.c1;
+          if (stageMix2 > 0) {
+            baseHex = mixColors(f.c2, f.c3, stageMix2);
+          } else if (stageMix1 > 0) {
+            baseHex = mixColors(f.c1, f.c2, stageMix1);
+          }
+
+          // Apply dynamic directional lighting
+          const shaded = computeFacetShade(p1, p2, p3, baseHex, lightPos, 0.28);
+
+          // Staggered pop-in during initial 1.4s
+          const triAlpha = smoothstep(idx * 0.06, idx * 0.06 + 0.5, localT) * actAlpha;
+
+          drawTriangle(p1, p2, p3, {
+            fill: shaded,
+            stroke: shaded,
+            lineWidth: 1.2,
+            alpha: triAlpha
+          });
+
+          // Crisp internal wireframe overlay pulsing softly
+          drawTriangle(p1, p2, p3, {
+            stroke: 'rgba(255, 255, 255, 0.28)',
+            lineWidth: 1.2,
+            alpha: triAlpha
+          });
+        });
+
+        // Subtle vertex dots
+        currentVerts.forEach((v) => {
+          drawVertexNode(v.x, v.y, 4.5, PALETTE.ink, PALETTE.white, actAlpha * 0.85);
+        });
+
+        ctx.restore();
+
+        // Dynamic Object Label Morphing at bottom
+        let objectName = '12-FACET CRYSTAL';
+        let objectSub = 'Planar facets catch directional light';
+        let labelColor = PALETTE.cobalt;
+
+        if (localT >= 4.8 && localT < 8.8) {
+          objectName = 'LOW-POLY TERRAIN';
+          objectSub = 'Shared vertices form ridges & peaks';
+          labelColor = PALETTE.emerald;
+        } else if (localT >= 8.8) {
+          objectName = 'ARTICULATED ORIGAMI';
+          objectSub = 'Same 12 triangles, new silhouette';
+          labelColor = PALETTE.vermilion;
+        }
+
+        drawMaskedText(objectName, W / 2, 1015, invLerp(0.4, 1.2, localT), {
+          font: '800 32px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          color: labelColor,
+          alpha: actAlpha
+        });
+        drawMaskedText(objectSub, W / 2, 1062, invLerp(0.6, 1.4, localT), {
+          font: '500 22px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          color: PALETTE.inkMuted,
+          alpha: actAlpha
+        });
+      }
+
+      // ---------------------------------------------------------------------------
+      // ACT 3 (00:22 - 00:36): SUBDIVISION & DETAIL RESOLUTION
+      // ---------------------------------------------------------------------------
+      // Recursive midpoint subdivision of a triangle list
+      function subdivideMesh(tris) {
+        const next = [];
+        for (let i = 0; i < tris.length; i++) {
+          const [a, b, c] = tris[i];
+          const ab = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+          const bc = { x: (b.x + c.x) / 2, y: (b.y + c.y) / 2 };
+          const ca = { x: (c.x + a.x) / 2, y: (c.y + a.y) / 2 };
+          next.push([a, ab, ca]);
+          next.push([ab, b, bc]);
+          next.push([ca, bc, c]);
+          next.push([ab, bc, ca]);
+        }
+        return next;
+      }
+
+      // Project a point radially toward a sphere radius R with smooth organic bulge
+      function projectToSphere(pt, radius, spherizeAmount) {
+        const d = Math.hypot(pt.x, pt.y);
+        if (d < 0.001) return { x: 0, y: 0 };
+        // Octahedron-like radial mapping: preserve concentric shells
+        const shellRatio = clamp(d / radius, 0, 1);
+        const targetDist = Math.sin(shellRatio * (Math.PI / 2)) * radius;
+        const blendedDist = lerp(d, targetDist, spherizeAmount);
+        const scale = blendedDist / d;
+        return {
+          x: pt.x * scale,
+          y: pt.y * scale
+        };
+      }
+
+      // Precompute 4 subdivision levels of an 8-triangle octagon/sphere base
+      const SPHERE_R = 230;
+      const baseOctagon = [];
+      const octSides = 8;
+      for (let i = 0; i < octSides; i++) {
+        const a1 = (i / octSides) * Math.PI * 2 - Math.PI / 2;
+        const a2 = ((i + 1) / octSides) * Math.PI * 2 - Math.PI / 2;
+        baseOctagon.push([
+          { x: 0, y: 0 },
+          { x: Math.cos(a1) * SPHERE_R, y: Math.sin(a1) * SPHERE_R },
+          { x: Math.cos(a2) * SPHERE_R, y: Math.sin(a2) * SPHERE_R }
+        ]);
+      }
+
+      const meshLevel0 = baseOctagon; // 8 triangles
+      const meshLevel1 = subdivideMesh(meshLevel0); // 32 triangles
+      const meshLevel2 = subdivideMesh(meshLevel1); // 128 triangles
+      const meshLevel3 = subdivideMesh(meshLevel2); // 512 triangles
+
+      function renderAct3(t) {
+        const localT = t - 22.0; // 0 to 14s
+        const fadeIn = smoothstep(0.0, 0.8, localT);
+        const fadeOut = 1 - smoothstep(13.0, 14.0, localT);
+        const actAlpha = fadeIn * fadeOut;
+
+        // Cinematic zoom-in to examine mesh density, then smooth pull back
+        const zoomCurve = Math.sin((localT / 14) * Math.PI);
+        const camScale = lerp(0.92, 1.12, zoomCurve);
+
+        renderParallaxLayer(t, 0, 0, actAlpha);
+
+        // Header
+        drawPillTag('03  /  SUBDIVISION & RESOLUTION', W / 2, 178, actAlpha, PALETTE.amberDark, PALETTE.white);
+        drawMaskedText('FROM COARSE TO SMOOTH', W / 2, 244, invLerp(0.2, 1.1, localT), {
+          font: '800 42px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          color: PALETTE.ink,
+          alpha: fadeOut
+        });
+
+        // Determine active subdivision level & radial projection smoothness
+        // 0.0 - 3.2s: Level 0 (8 triangles)
+        // 3.2 - 6.4s: Level 1 (32 triangles)
+        // 6.4 - 9.8s: Level 2 (128 triangles)
+        // 9.8 - 14.0s: Level 3 (512 triangles - smooth shaded form)
+        let activeMesh = meshLevel0;
+        let spherize = 0.0;
+        let wireAlpha = 0.85;
+        let triCountLabel = '8 TRIANGLES';
+        let stageTitle = 'COARSE MESH';
+        let stageDesc = 'Visible angular silhouette & flat facets';
+
+        if (localT >= 3.2 && localT < 6.4) {
+          activeMesh = meshLevel1;
+          spherize = easeOutBack(invLerp(3.2, 4.4, localT)) * 0.45;
+          wireAlpha = 0.65;
+          triCountLabel = '32 TRIANGLES';
+          stageTitle = '1× SUBDIVISION';
+          stageDesc = 'Each triangle splits into 4 sub-triangles';
+        } else if (localT >= 6.4 && localT < 9.8) {
+          activeMesh = meshLevel2;
+          spherize = lerp(0.45, 0.82, easeOutCubic(invLerp(6.4, 7.6, localT)));
+          wireAlpha = 0.35;
+          triCountLabel = '128 TRIANGLES';
+          stageTitle = '2× SUBDIVISION';
+          stageDesc = 'Curvature emerges as facets shrink';
+        } else if (localT >= 9.8) {
+          activeMesh = meshLevel3;
+          spherize = lerp(0.82, 1.0, easeOutCubic(invLerp(9.8, 11.2, localT)));
+          wireAlpha = lerp(0.35, 0.04, invLerp(9.8, 12.2, localT));
+          triCountLabel = '512 TRIANGLES';
+          stageTitle = 'SMOOTH SURFACE';
+          stageDesc = 'Micro-triangles create organic volume';
+        }
+
+        // Orbiting light source highlighting curvature
+        const lightAngle = localT * 0.85 - 0.8;
+        const lightPos = {
+          x: Math.cos(lightAngle) * 190,
+          y: Math.sin(lightAngle) * 190 - 60
+        };
+
+        ctx.save();
+        ctx.translate(W / 2, 645);
+        ctx.scale(camScale, camScale);
+
+        // Soft ambient shadow beneath sphere
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(0, 275, 175, 24, 0, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(24, 26, 31, ${0.1 * actAlpha})`;
+        ctx.fill();
+        ctx.restore();
+
+        // Slow rotation of the sphere
+        const spin = localT * 0.28;
+
+        for (let i = 0; i < activeMesh.length; i++) {
+          const [rawA, rawB, rawC] = activeMesh[i];
+          const pA = rotatePt(
+            projectToSphere(rawA, SPHERE_R, spherize).x,
+            projectToSphere(rawA, SPHERE_R, spherize).y,
+            0,
+            0,
+            spin
+          );
+          const pB = rotatePt(
+            projectToSphere(rawB, SPHERE_R, spherize).x,
+            projectToSphere(rawB, SPHERE_R, spherize).y,
+            0,
+            0,
+            spin
+          );
+          const pC = rotatePt(
+            projectToSphere(rawC, SPHERE_R, spherize).x,
+            projectToSphere(rawC, SPHERE_R, spherize).y,
+            0,
+            0,
+            spin
+          );
+
+          // Spherical diffuse lighting calculation based on centroid distance to light
+          const cx = (pA.x + pB.x + pC.x) / 3;
+          const cy = (pA.y + pB.y + pC.y) / 3;
+          const distToLight = Math.hypot(cx - lightPos.x, cy - lightPos.y);
+          const lightFactor = clamp(0.42 - (distToLight / (SPHERE_R * 2.1)) * 0.85, -0.42, 0.42);
+
+          // Blend faceted jitter with smooth spherical shading as subdivision increases
+          const facetJitter = ((i % 5) - 2) * 0.045 * (1 - spherize * 0.85);
+          const fillHex = shadeColor(PALETTE.amber, lightFactor + facetJitter);
+
+          drawTriangle(pA, p2OrB(pB), pC, {
+            fill: fillHex,
+            stroke: wireAlpha > 0.08 ? 'rgba(24, 26, 31, ' + (wireAlpha * 0.45) + ')' : fillHex,
+            lineWidth: wireAlpha > 0.08 ? 1.2 : 0.6,
+            alpha: actAlpha
+          });
+        }
+
+        // Specular highlight triangle cluster
+        ctx.restore();
+
+        // Triangle counter badge & descriptive typography
+        drawPillTag(triCountLabel, W / 2, 955, actAlpha, PALETTE.ink, PALETTE.amberLight);
+
+        drawMaskedText(stageTitle, W / 2, 1020, invLerp(0.2, 1.0, localT), {
+          font: '800 34px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          color: PALETTE.ink,
+          alpha: actAlpha
+        });
+        drawMaskedText(stageDesc, W / 2, 1068, invLerp(0.4, 1.2, localT), {
+          font: '500 22px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          color: PALETTE.inkMuted,
+          alpha: actAlpha
+        });
+      }
+
+      function p2OrB(p) {
+        return p;
+      }
+
+      // ---------------------------------------------------------------------------
+      // ARTICULATED LOW-POLY CHARACTER (FOX) — USED IN ACT 4 & ACT 5
+      // ---------------------------------------------------------------------------
+      function drawLowPolyFox(opts) {
+        const {
+          x,
+          y,
+          scale = 1,
+          time = 0,
+          assemble = 1,
+          showRig = 0,
+          runFactor = 0,
+          alpha = 1
+        } = opts;
+
+        if (alpha <= 0.01) return;
+
+        // Procedural locomotion & breathing kinematics
+        const cycle = time * (runFactor > 0.2 ? 9.5 : 3.2);
+        const bounce = runFactor > 0.2
+          ? Math.abs(Math.sin(cycle)) * -22 * runFactor
+          : Math.sin(cycle) * -5;
+        const bodyPitch = runFactor > 0.2
+          ? Math.sin(cycle) * 0.09 * runFactor
+          : Math.sin(cycle) * 0.02;
+
+        const headBob = Math.sin(cycle - 0.5) * (runFactor > 0.2 ? 9 : 4);
+        const earTwitch = Math.sin(time * 4.3) * 0.08;
+        const tailWag = Math.sin(cycle - 0.9) * (runFactor > 0.2 ? 0.35 : 0.16);
+
+        // Leg swing angles
+        const legSwingF1 = Math.sin(cycle) * (runFactor > 0.2 ? 0.65 : 0.06);
+        const legSwingF2 = Math.sin(cycle + Math.PI) * (runFactor > 0.2 ? 0.65 : 0.04);
+        const legSwingB1 = Math.sin(cycle + Math.PI * 0.8) * (runFactor > 0.2 ? 0.72 : 0.05);
+        const legSwingB2 = Math.sin(cycle - Math.PI * 0.2) * (runFactor > 0.2 ? 0.72 : 0.05);
+
+        ctx.save();
+        ctx.translate(x, y + bounce);
+        ctx.scale(scale, scale);
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+
+        // Ground contact shadow
+        ctx.save();
+        ctx.translate(0, 175 - bounce);
+        ctx.scale(1 - Math.abs(bounce) * 0.008, 1);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 130, 18, 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(24, 26, 31, 0.12)';
+        ctx.fill();
+        ctx.restore();
+
+        // Helper for staggered part assembly
+        const partProgress = (order) => easeOutBack(invLerp(order * 0.11, order * 0.11 + 0.35, assemble));
+
+        // 1. BACK LEGS (Behind torso)
+        const legBackP = partProgress(2);
+        if (legBackP > 0.01) {
+          // Far Rear Leg
+          ctx.save();
+          ctx.translate(-68, 42);
+          ctx.rotate(legSwingB2);
+          ctx.scale(legBackP, legBackP);
+          drawTriangle({ x: -18, y: 0 }, { x: 22, y: 12 }, { x: -12, y: 74 }, { fill: PALETTE.vermilionDark });
+          drawTriangle({ x: -12, y: 74 }, { x: 10, y: 70 }, { x: -4, y: 132 }, { fill: PALETTE.slate });
+          ctx.restore();
+
+          // Far Front Leg
+          ctx.save();
+          ctx.translate(58, 38);
+          ctx.rotate(legSwingF2);
+          ctx.scale(legBackP, legBackP);
+          drawTriangle({ x: -16, y: 0 }, { x: 18, y: 8 }, { x: 6, y: 76 }, { fill: PALETTE.vermilionDark });
+          drawTriangle({ x: -6, y: 76 }, { x: 12, y: 76 }, { x: 8, y: 136 }, { fill: PALETTE.slate });
+          ctx.restore();
+        }
+
+        // 2. ARTICULATED TAIL (3 faceted triangles)
+        const tailP = partProgress(3);
+        if (tailP > 0.01) {
+          ctx.save();
+          ctx.translate(-88, 12);
+          ctx.rotate(tailWag + bodyPitch * 0.6);
+          ctx.scale(tailP, tailP);
+
+          const tBase1 = { x: 0, y: -18 };
+          const tBase2 = { x: -8, y: 24 };
+          const tMid1 = { x: -88, y: -56 };
+          const tMid2 = { x: -76, y: 8 };
+          const tTip = { x: -158, y: -42 };
+
+          drawTriangle(tBase1, tMid1, tBase2, { fill: PALETTE.vermilion });
+          drawTriangle(tBase2, tMid1, tMid2, { fill: PALETTE.vermilionDark });
+          drawTriangle(tMid1, tTip, tMid2, { fill: PALETTE.snow }); // White tail tip
+          ctx.restore();
+        }
+
+        // 3. TORSO & CHEST (5 interlocking facets)
+        const torsoP = partProgress(0);
+        ctx.save();
+        ctx.rotate(bodyPitch);
+        ctx.scale(torsoP, torsoP);
+
+        const shoulderTop = { x: 56, y: -46 };
+        const backMid = { x: -24, y: -38 };
+        const hipTop = { x: -92, y: -12 };
+        const hipBot = { x: -82, y: 46 };
+        const bellyMid = { x: -12, y: 54 };
+        const chestBot = { x: 74, y: 42 };
+        const chestFront = { x: 96, y: -14 };
+
+        // Core torso triangles
+        drawTriangle(hipTop, backMid, hipBot, { fill: PALETTE.vermilionDark });
+        drawTriangle(backMid, bellyMid, hipBot, { fill: PALETTE.vermilion });
+        drawTriangle(backMid, shoulderTop, bellyMid, { fill: PALETTE.vermilionLight });
+        drawTriangle(shoulderTop, chestBot, bellyMid, { fill: PALETTE.vermilion });
+        // Cream chest ruff
+        drawTriangle(shoulderTop, chestFront, chestBot, { fill: PALETTE.snow });
+        ctx.restore();
+
+        // 4. FOREGROUND LEGS
+        const legFrontP = partProgress(2);
+        if (legFrontP > 0.01) {
+          // Near Rear Leg
+          ctx.save();
+          ctx.translate(-56, 42);
+          ctx.rotate(legSwingB1);
+          ctx.scale(legFrontP, legFrontP);
+          drawTriangle({ x: -22, y: -4 }, { x: 24, y: 12 }, { x: -8, y: 76 }, { fill: PALETTE.vermilion });
+          drawTriangle({ x: -14, y: 74 }, { x: 8, y: 74 }, { x: 2, y: 134 }, { fill: PALETTE.ink });
+          ctx.restore();
+
+          // Near Front Leg
+          ctx.save();
+          ctx.translate(46, 38);
+          ctx.rotate(legSwingF1);
+          ctx.scale(legFrontP, legFrontP);
+          drawTriangle({ x: -18, y: -4 }, { x: 20, y: 10 }, { x: 2, y: 78 }, { fill: PALETTE.vermilionLight });
+          drawTriangle({ x: -8, y: 78 }, { x: 10, y: 78 }, { x: 6, y: 138 }, { fill: PALETTE.ink });
+          ctx.restore();
+        }
+
+        // 5. EXPRESSIVE HEAD & EARS (7 faceted triangles)
+        const headP = partProgress(1);
+        if (headP > 0.01) {
+          ctx.save();
+          ctx.translate(82, -46 + headBob);
+          ctx.rotate(bodyPitch * -0.5);
+          ctx.scale(headP, headP);
+
+          const crown = { x: -12, y: -62 };
+          const cheekBack = { x: -34, y: 8 };
+          const brow = { x: 34, y: -38 };
+          const cheekLow = { x: 16, y: 24 };
+          const snout = { x: 96, y: -4 };
+
+          // Left / Back Ear
+          ctx.save();
+          ctx.translate(-14, -56);
+          ctx.rotate(earTwitch);
+          drawTriangle({ x: -12, y: 8 }, { x: -26, y: -64 }, { x: 14, y: -4 }, { fill: PALETTE.vermilionDark });
+          ctx.restore();
+
+          // Right / Front Ear
+          ctx.save();
+          ctx.translate(14, -50);
+          ctx.rotate(-earTwitch);
+          drawTriangle({ x: -14, y: 6 }, { x: -4, y: -68 }, { x: 22, y: 10 }, { fill: PALETTE.vermilion });
+          drawTriangle({ x: -6, y: 2 }, { x: -2, y: -46 }, { x: 12, y: 4 }, { fill: PALETTE.amberLight });
+          ctx.restore();
+
+          // Upper cranium & forehead
+          drawTriangle(crown, brow, cheekBack, { fill: PALETTE.vermilionLight });
+          drawTriangle(brow, snout, cheekLow, { fill: PALETTE.vermilion });
+          // White lower cheek / muzzle
+          drawTriangle(cheekBack, cheekLow, { x: -6, y: 34 }, { fill: PALETTE.snow });
+          drawTriangle(cheekLow, snout, { x: 48, y: 22 }, { fill: PALETTE.snow });
+
+          // Expressive Eye & Nose Primitives
+          drawTriangle({ x: 26, y: -22 }, { x: 42, y: -18 }, { x: 32, y: -10 }, { fill: PALETTE.ink });
+          drawTriangle({ x: 86, y: -8 }, { x: 98, y: -4 }, { x: 88, y: 4 }, { fill: PALETTE.ink });
+
+          ctx.restore();
+        }
+
+        // 6. SKELETAL RIG / JOINT HIERARCHY OVERLAY (Visible when showRig > 0)
+        if (showRig > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = showRig * alpha;
+          ctx.strokeStyle = PALETTE.cobalt;
+          ctx.lineWidth = 3;
+          ctx.setLineDash([6, 5]);
+
+          const joints = [
+            { x: -88, y: 12 },                // Tail root
+            { x: -60, y: 38 },                // Pelvis
+            { x: 0, y: 4 },                   // Spine center
+            { x: 52, y: 34 },                 // Shoulder
+            { x: 82, y: -46 + headBob }       // Neck / Head pivot
+          ];
+
+          ctx.beginPath();
+          ctx.moveTo(joints[0].x, joints[0].y);
+          for (let j = 1; j < joints.length; j++) {
+            ctx.lineTo(joints[j].x, joints[j].y);
+          }
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          joints.forEach((pt) => {
+            drawVertexNode(pt.x, pt.y, 7, PALETTE.cobalt, PALETTE.white, showRig * alpha);
+          });
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // ---------------------------------------------------------------------------
+      // ACT 4 (00:36 - 00:50): ARTICULATED CHARACTER RIGGING & ANIMATION
+      // ---------------------------------------------------------------------------
+      function renderAct4(t) {
+        const localT = t - 36.0; // 0 to 14s
+        const fadeIn = smoothstep(0.0, 0.8, localT);
+        const fadeOut = 1 - smoothstep(13.0, 14.0, localT);
+        const actAlpha = fadeIn * fadeOut;
+
+        // Camera smooth zoom-in on character, then slight pan to follow run
+        const camScale = lerp(0.95, 1.08, smoothstep(1.5, 4.5, localT));
+
+        renderParallaxLayer(t, localT * 18, 0, actAlpha);
+
+        // Header
+        drawPillTag('04  /  CHARACTERS & RIGGING', W / 2, 178, actAlpha, PALETTE.emerald, PALETTE.white);
+        drawMaskedText('ARTICULATED MOTION', W / 2, 244, invLerp(0.2, 1.1, localT), {
+          font: '800 42px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          color: PALETTE.ink,
+          alpha: fadeOut
+        });
+
+        // Assembly progress (0 -> 2.4s)
+        const assemble = invLerp(0.2, 2.4, localT);
+        // Show internal bone/joint rig (2.5s -> 7.0s)
+        const showRig = smoothstep(2.4, 3.2, localT) * (1 - smoothstep(6.8, 7.6, localT));
+        // Transition from idle breathing to energetic trot/run (6.5s -> 14.0s)
+        const runFactor = smoothstep(6.2, 7.8, localT);
+
+        // Moving ground reference ticks during run so character feels grounded in space
+        if (runFactor > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = runFactor * actAlpha * 0.35;
+          const scroll = (localT * 320) % 140;
+          for (let gx = -140; gx <= W + 140; gx += 140) {
+            const tx = gx - scroll;
+            drawTriangle(
+              { x: tx, y: 842 },
+              { x: tx + 24, y: 842 },
+              { x: tx + 12, y: 854 },
+              { fill: PALETTE.inkMuted }
+            );
+          }
+          ctx.restore();
+        }
+
+        // Draw the Low-Poly Fox Character center stage
+        drawLowPolyFox({
+          x: W / 2 + 10,
+          y: 665,
+          scale: 1.38 * camScale,
+          time: localT,
+          assemble,
+          showRig,
+          runFactor,
+          alpha: actAlpha
+        });
+
+        // Dynamic phase callouts
+        let phaseTitle = '19 TRIANGULAR FACETS';
+        let phaseSub = 'Grouped into rigid anatomical segments';
+        let accent = PALETTE.emerald;
+
+        if (localT >= 2.6 && localT < 6.8) {
+          phaseTitle = 'HIERARCHICAL BONE RIG';
+          phaseSub = 'Triangles pivot cleanly around joint nodes';
+          accent = PALETTE.cobalt;
+        } else if (localT >= 6.8) {
+          phaseTitle = 'FLUID LOCOMOTION';
+          phaseSub = 'Expressive silhouette preserved in motion';
+          accent = PALETTE.vermilion;
+        }
+
+        drawMaskedText(phaseTitle, W / 2, 1005, invLerp(0.3, 1.1, localT), {
+          font: '800 32px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          color: accent,
+          alpha: actAlpha
+        });
+        drawMaskedText(phaseSub, W / 2, 1052, invLerp(0.5, 1.3, localT), {
+          font: '500 22px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          color: PALETTE.inkMuted,
+          alpha: actAlpha
+        });
+      }
+
+      // ---------------------------------------------------------------------------
+      // ACT 5 (00:50 - 01:00): UNIFIED WORLD & FINALE LOCKUP
+      // ---------------------------------------------------------------------------
+      function renderAct5(t) {
+        const localT = t - 50.0; // 0 to 10s (ends at exact 60.0s)
+        const fadeIn = smoothstep(0.0, 1.0, localT);
+
+        // Smooth camera pull-back revealing the complete triangular composition
+        const pullBack = easeOutCubic(invLerp(0.0, 5.5, localT));
+        const camScale = lerp(1.12, 1.0, pullBack);
+        const camY = lerp(40, 0, pullBack);
+
+        renderParallaxLayer(t, 0, camY, fadeIn);
+
+        ctx.save();
+        ctx.translate(W / 2, 680 + camY);
+        ctx.scale(camScale, camScale);
+        ctx.globalAlpha = fadeIn;
+
+        // 1. GEOMETRIC SUN (Constructed from 8 radial triangles)
+        const sunY = lerp(-120, -250, easeOutCubic(invLerp(0.2, 3.5, localT)));
+        const sunX = 145;
+        const sunR = 68;
+        const sunRot = localT * 0.15;
+        for (let i = 0; i < 8; i++) {
+          const a1 = (i / 8) * Math.PI * 2 + sunRot;
+          const a2 = ((i + 1) / 8) * Math.PI * 2 + sunRot;
+          drawTriangle(
+            { x: sunX, y: sunY },
+            { x: sunX + Math.cos(a1) * sunR, y: sunY + Math.sin(a1) * sunR },
+            { x: sunX + Math.cos(a2) * sunR, y: sunY + Math.sin(a2) * sunR },
+            {
+              fill: i % 2 === 0 ? PALETTE.amber : PALETTE.amberLight,
+              alpha: fadeIn
+            }
+          );
+        }
+
+        // 2. DISTANT BACKGROUND MOUNTAIN RANGE (Triangular facets)
+        drawTriangle({ x: -360, y: 240 }, { x: -130, y: -40 }, { x: 90, y: 240 }, { fill: '#DCE1EC' });
+        drawTriangle({ x: -130, y: -40 }, { x: -35, y: 240 }, { x: 90, y: 240 }, { fill: '#C8D0E0' });
+        drawTriangle({ x: 10, y: 240 }, { x: 210, y: -15 }, { x: 380, y: 240 }, { fill: '#D5DCE8' });
+        drawTriangle({ x: 210, y: -15 }, { x: 270, y: 240 }, { x: 380, y: 240 }, { fill: '#BFC8DA' });
+
+        // 3. FOREGROUND FACETED SUMMIT (Where the fox stands)
+        const peakTop = { x: -15, y: 48 };
+        const peakLeft = { x: -340, y: 310 };
+        const peakMid = { x: 25, y: 310 };
+        const peakRight = { x: 340, y: 310 };
+        const snowL = { x: -102, y: 118 };
+        const snowM = { x: -8, y: 126 };
+        const snowR = { x: 82, y: 122 };
+
+        // Mountain body facets
+        drawTriangle(snowL, peakLeft, peakMid, { fill: PALETTE.slate });
+        drawTriangle(snowL, peakMid, snowM, { fill: '#3B4252' });
+        drawTriangle(snowM, peakMid, snowR, { fill: '#262B36' });
+        drawTriangle(snowR, peakMid, peakRight, { fill: '#1D212B' });
+
+        // Snow cap facets
+        drawTriangle(peakTop, snowL, snowM, { fill: PALETTE.snow });
+        drawTriangle(peakTop, snowM, snowR, { fill: '#E3E7F0' });
+
+        // 4. HERO CHARACTER STANDING PROUDLY ON SUMMIT
+        // Gently transitions from running to settled heroic idle pose
+        const settleRun = 1 - smoothstep(0.0, 2.2, localT);
+        drawLowPolyFox({
+          x: -22,
+          y: -48,
+          scale: 0.62,
+          time: localT,
+          assemble: 1,
+          showRig: 0,
+          runFactor: settleRun,
+          alpha: fadeIn
+        });
+
+        ctx.restore();
+
+        // 5. FINALE TYPOGRAPHY LOCKUP (Settles cleanly by 00:57 and holds smoothly to 01:00)
+        const lockup1 = invLerp(1.8, 3.2, localT);
+        const lockup2 = invLerp(2.3, 3.7, localT);
+        const lockup3 = invLerp(3.0, 4.4, localT);
+
+        drawPillTag('THE GEOMETRY OF DESIGN', W / 2, 185, lockup1, PALETTE.ink, PALETTE.amberLight);
+
+        drawMaskedText('EVERY FORM BEGINS', W / 2, 255, lockup1, {
+          font: '800 44px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          color: PALETTE.ink,
+          alpha: fadeIn
+        });
+        drawMaskedText('WITH THREE POINTS', W / 2, 312, lockup2, {
+          font: '800 44px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          color: PALETTE.vermilion,
+          alpha: fadeIn
+        });
+
+        // Subtle signature triad icon at bottom
+        if (lockup3 > 0.01) {
+          const p = easeOutBack(clamp(lockup3, 0, 1));
+          ctx.save();
+          ctx.translate(W / 2, 1110);
+          ctx.scale(p, p);
+          ctx.globalAlpha = fadeIn;
+
+          drawTriangle({ x: 0, y: -18 }, { x: -20, y: 14 }, { x: 20, y: 14 }, { fill: PALETTE.vermilion });
+          drawVertexNode(0, -18, 4, PALETTE.ink, PALETTE.bg, 1);
+          drawVertexNode(-20, 14, 4, PALETTE.cobalt, PALETTE.bg, 1);
+          drawVertexNode(20, 14, 4, PALETTE.amber, PALETTE.bg, 1);
+
+          ctx.font = '700 18px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillStyle = PALETTE.inkMuted;
+          ctx.textAlign = 'center';
+          ctx.fillText('TRIANGULAR PRIMITIVES  ·  2D & 3D GRAPHICS', 0, 48);
+          ctx.restore();
+        }
+      }
+
+      // ---------------------------------------------------------------------------
+      // FIXED TOP PROGRESS BAR & SYNCHRONIZED TIMER ("00:00 / 01:00")
+      // ---------------------------------------------------------------------------
+      function formatTimeMMSS(seconds) {
+        const clamped = clamp(Math.floor(seconds + 0.0001), 0, 60);
+        const mins = Math.floor(clamped / 60);
+        const secs = clamped % 60;
+        const mm = String(mins).padStart(2, '0');
+        const ss = String(secs).padStart(2, '0');
+        return `${mm}:${ss}`;
+      }
+
+      function renderTopHUD(elapsedSeconds) {
+        const progress = clamp(elapsedSeconds / DURATION, 0, 1);
+
+        ctx.save();
+
+        // Top progress bar track
+        const barH = 8;
+        ctx.fillStyle = 'rgba(24, 26, 31, 0.10)';
+        ctx.fillRect(0, 0, W, barH);
+
+        // Active synchronized progress fill
+        ctx.fillStyle = PALETTE.vermilion;
+        ctx.fillRect(0, 0, W * progress, barH);
+
+        // Clean timer pill positioned right below top bar
+        const currentStr = formatTimeMMSS(elapsedSeconds);
+        const timerLabel = `${currentStr} / 01:00`;
+
+        ctx.font = '700 19px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        const pillW = 164;
+        const pillH = 34;
+        const pillX = W - pillW - 24;
+        const pillY = 24;
+
+        ctx.beginPath();
+        ctx.roundRect(pillX, pillY, pillW, pillH, 17);
+        ctx.fillStyle = 'rgba(24, 26, 31, 0.88)';
+        ctx.fill();
+
+        // Subtle live indicator dot
+        ctx.beginPath();
+        ctx.arc(pillX + 18, pillY + pillH / 2, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = progress >= 1 ? PALETTE.emeraldLight : PALETTE.vermilion;
+        ctx.fill();
+
+        ctx.fillStyle = PALETTE.white;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(timerLabel, pillX + pillW / 2 + 6, pillY + pillH / 2 + 1);
+
+        ctx.restore();
+      }
+
+      // ---------------------------------------------------------------------------
+      // MASTER FRAME RENDERER (24 FPS LOCKED & EXACT 60.0s DURATION)
+      // ---------------------------------------------------------------------------
+      function renderScene(t) {
+        // Clear clean architectural canvas background
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fillRect(0, 0, W, H);
+
+        // Subtle radial vignette warmth
+        const grad = ctx.createRadialGradient(W / 2, H * 0.48, 120, W / 2, H * 0.5, 780);
+        grad.addColorStop(0, '#FAF9F6');
+        grad.addColorStop(1, '#EFECE3');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+
+        // Route to seamless 5-act timeline with smooth cross-act overlaps
+        if (t < 10.0) {
+          renderAct1(t);
+        }
+        if (t >= 9.0 && t < 22.0) {
+          renderAct2(t);
+        }
+        if (t >= 21.0 && t < 36.0) {
+          renderAct3(t);
+        }
+        if (t >= 35.0 && t < 50.0) {
+          renderAct4(t);
+        }
+        if (t >= 49.0) {
+          renderAct5(t);
+        }
+
+        // Render fixed top progress bar & synchronized timer on top of all layers
+        renderTopHUD(t);
+      }
+
+      // ---------------------------------------------------------------------------
+      // DETERMINISTIC 24 FPS ANIMATION LOOP
+      // ---------------------------------------------------------------------------
+      let startTimestamp = null;
+      let lastFrameTimestamp = 0;
+      let completed = false;
+
+      function tick(now) {
+        if (startTimestamp === null) {
+          startTimestamp = now;
+          lastFrameTimestamp = now;
+          renderScene(0);
+        }
+
+        const delta = now - lastFrameTimestamp;
+
+        if (delta >= FRAME_INTERVAL) {
+          // Quantize elapsed time cleanly to 24 FPS frame steps up to exact 60.0s
+          lastFrameTimestamp = now - (delta % FRAME_INTERVAL);
+          const rawElapsed = (now - startTimestamp) / 1000;
+          const frameIndex = Math.min(Math.round(rawElapsed * TARGET_FPS), DURATION * TARGET_FPS);
+          const syncedTime = clamp(frameIndex / TARGET_FPS, 0, DURATION);
+
+          renderScene(syncedTime);
+
+          if (syncedTime >= DURATION) {
+            completed = true;
+          }
+        }
+
+        if (!completed) {
+          requestAnimationFrame(tick);
+        }
+      }
+
+      window.addEventListener('load', () => {
+        renderScene(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

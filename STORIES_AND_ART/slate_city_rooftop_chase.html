@@ -1,0 +1,1256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Slate City Rooftop Chase</title>
+  <style>
+    /* Pure viewport lock with zero UI chrome, scrollbars, or margins */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #121C22;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Responsive 9:16 vertical container fitting cleanly inside any viewport */
+    canvas {
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 9 / 16;
+      display: block;
+      margin: auto;
+      background-color: #C9CED3;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const canvas = document.getElementById("stage");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      // Fixed 9:16 720p vertical resolution & exact 24 FPS / 60s parameters
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const FRAME_INTERVAL = 1000 / FPS;
+      const TOTAL_SECONDS = 60;
+      const TOTAL_FRAMES = FPS * TOTAL_SECONDS; // 1440 frames
+
+      // Exact Flat Silhouette Palette matching reference image
+      const PALETTE = {
+        sky: "#C9CED3",
+        cloud: "#D8DCE0",
+        moon: "#F3F5F7",
+        farTower: "#8A9BA3",
+        midTower: "#5A6E78",
+        fgTower: "#121C22",
+        windowGlow: "#8A9BA3",
+        trainCar: "#2A3942",
+        hudTrack: "rgba(18, 28, 34, 0.16)",
+        hudFill: "#121C22"
+      };
+
+      // Deterministic math helpers
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function smoothstep(e0, e1, x) {
+        const t = clamp((x - e0) / (e1 - e0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      // -------------------------------------------------------------------------
+      // 1. SKY, FULL MOON & FLAT-BOTTOMED PILL CLOUDS (Exact Reference Style)
+      // -------------------------------------------------------------------------
+      function drawFlatBottomCloud(cx, cy, scale, alpha) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(scale, scale);
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = PALETTE.cloud;
+
+        // Clean flat-bottomed pill/cumulus silhouette matching reference clouds
+        ctx.beginPath();
+        ctx.moveTo(-78, 0);
+        ctx.arc(-56, -10, 18, Math.PI * 0.5, Math.PI * 1.65);
+        ctx.arc(-22, -22, 28, Math.PI * 1.05, Math.PI * 1.95);
+        ctx.arc(18, -18, 24, Math.PI * 1.15, Math.PI * 1.92);
+        ctx.arc(54, -10, 16, Math.PI * 1.25, Math.PI * 0.5);
+        ctx.lineTo(-78, 0);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      function drawSkyAndClouds(t) {
+        // Clean mist-grey sky
+        ctx.fillStyle = PALETTE.sky;
+        ctx.fillRect(0, 0, W, H);
+
+        // Slow-drifting back clouds behind the moon & distant spires
+        const c1x = ((110 + t * 4.2) % 920) - 100;
+        const c2x = ((420 + t * 3.1) % 920) - 100;
+        const c3x = ((640 + t * 2.6) % 920) - 100;
+        const c4x = ((250 + t * 5.0) % 920) - 100;
+
+        drawFlatBottomCloud(c1x, 215, 1.35, 0.95);
+        drawFlatBottomCloud(c2x, 245, 1.25, 0.95);
+        drawFlatBottomCloud(c3x, 195, 0.95, 0.9);
+        drawFlatBottomCloud(c4x, 340, 1.15, 0.92);
+
+        // Crisp flat off-white Full Moon in upper-right sky
+        const moonX = 525;
+        const moonY = 265 + Math.sin((t / TOTAL_SECONDS) * Math.PI * 2) * 8;
+        const moonR = 64;
+
+        ctx.fillStyle = PALETTE.moon;
+        ctx.beginPath();
+        ctx.arc(moonX, moonY, moonR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Foreground cloud drifting gently across lower-right edge of moon (just like reference)
+        const moonCloudX = 568 - Math.sin((t / TOTAL_SECONDS) * Math.PI * 2) * 32;
+        drawFlatBottomCloud(moonCloudX, 326, 1.05, 0.98);
+
+        // Lower mid-altitude clouds drifting behind skyscrapers
+        const c5x = ((120 + t * 3.8) % 920) - 100;
+        const c6x = ((395 + t * 4.5) % 920) - 100;
+        drawFlatBottomCloud(c5x, 425, 1.18, 0.85);
+        drawFlatBottomCloud(c6x, 455, 1.1, 0.85);
+      }
+
+      // -------------------------------------------------------------------------
+      // 2. FAR LAYER CITY SILHOUETTE (#8A9BA3 - Stepped Art-Deco & Monolithic Towers)
+      // -------------------------------------------------------------------------
+      function drawFarSkyline() {
+        ctx.fillStyle = PALETTE.farTower;
+
+        // Left tall stepped Art-Deco spire tower (matching left landmark in reference)
+        ctx.beginPath();
+        ctx.moveTo(86, 360);
+        ctx.lineTo(90, 360);
+        ctx.lineTo(90, 382);
+        ctx.lineTo(104, 382);
+        ctx.lineTo(104, 425);
+        ctx.lineTo(122, 425);
+        ctx.lineTo(122, 485);
+        ctx.lineTo(138, 485);
+        ctx.lineTo(138, 1280);
+        ctx.lineTo(38, 1280);
+        ctx.lineTo(38, 485);
+        ctx.lineTo(54, 485);
+        ctx.lineTo(54, 425);
+        ctx.lineTo(72, 425);
+        ctx.lineTo(72, 382);
+        ctx.lineTo(86, 382);
+        ctx.closePath();
+        ctx.fill();
+
+        // Left-center wide chamfered Art-Deco monolith (matching center-left landmark)
+        ctx.beginPath();
+        ctx.moveTo(278, 455);
+        ctx.lineTo(322, 455);
+        ctx.lineTo(342, 495);
+        ctx.lineTo(356, 495);
+        ctx.lineTo(356, 1280);
+        ctx.lineTo(244, 1280);
+        ctx.lineTo(244, 495);
+        ctx.lineTo(258, 495);
+        ctx.closePath();
+        ctx.fill();
+
+        // Center-right stepped slab tower
+        ctx.fillRect(365, 595, 68, 685);
+
+        // Right tall slanted-roof skyscraper (matching right slanted tower in reference)
+        ctx.beginPath();
+        ctx.moveTo(542, 520);
+        ctx.lineTo(626, 482);
+        ctx.lineTo(642, 482);
+        ctx.lineTo(642, 1280);
+        ctx.lineTo(542, 1280);
+        ctx.closePath();
+        ctx.fill();
+
+        // Far right background block
+        ctx.fillRect(646, 610, 74, 670);
+      }
+
+      // -------------------------------------------------------------------------
+      // 3. MID LAYER CITY SILHOUETTE (#5A6E78) + ACTIVE TOWER CRANE & WELDERS
+      // -------------------------------------------------------------------------
+      function drawMidSkylineAndCrane(t) {
+        ctx.fillStyle = PALETTE.midTower;
+
+        // Far left mid-layer block
+        ctx.fillRect(0, 725, 88, 555);
+
+        // Left-center domed observatory/cathedral tower with needle spire (matching reference)
+        ctx.beginPath();
+        ctx.moveTo(156, 515);
+        ctx.lineTo(160, 515);
+        ctx.lineTo(160, 575);
+        ctx.arc(158, 635, 36, Math.PI * 1.5, Math.PI * 2, false);
+        ctx.lineTo(202, 635);
+        ctx.lineTo(202, 1280);
+        ctx.lineTo(114, 1280);
+        ctx.lineTo(114, 635);
+        ctx.lineTo(122, 635);
+        ctx.arc(158, 635, 36, Math.PI, Math.PI * 1.5, false);
+        ctx.closePath();
+        ctx.fill();
+
+        // Slanted wedge high-rise left of center
+        ctx.beginPath();
+        ctx.moveTo(214, 655);
+        ctx.lineTo(286, 608);
+        ctx.lineTo(286, 1280);
+        ctx.lineTo(214, 1280);
+        ctx.closePath();
+        ctx.fill();
+
+        // Center-left notch tower
+        ctx.fillRect(292, 705, 52, 575);
+
+        // Twin-crowned U-notch tower (matching center U-top building in reference)
+        ctx.beginPath();
+        ctx.moveTo(354, 678);
+        ctx.lineTo(372, 678);
+        ctx.lineTo(372, 706);
+        ctx.lineTo(398, 706);
+        ctx.lineTo(398, 678);
+        ctx.lineTo(416, 678);
+        ctx.lineTo(416, 1280);
+        ctx.lineTo(354, 1280);
+        ctx.closePath();
+        ctx.fill();
+
+        // Center flat-topped tower (construction site deck at y = 622)
+        ctx.fillRect(426, 622, 68, 658);
+
+        // Center-right barrel-vaulted tower (matching reference)
+        ctx.beginPath();
+        ctx.moveTo(504, 634);
+        ctx.quadraticCurveTo(538, 620, 572, 634);
+        ctx.lineTo(572, 1280);
+        ctx.lineTo(504, 1280);
+        ctx.closePath();
+        ctx.fill();
+
+        // Right stepped mid-layer tower
+        ctx.fillRect(580, 652, 66, 628);
+
+        // Far-right stepped spire tower (matching far-right stepped building in reference)
+        ctx.beginPath();
+        ctx.moveTo(682, 542);
+        ctx.lineTo(698, 542);
+        ctx.lineTo(698, 568);
+        ctx.lineTo(710, 568);
+        ctx.lineTo(710, 605);
+        ctx.lineTo(720, 605);
+        ctx.lineTo(720, 1280);
+        ctx.lineTo(656, 1280);
+        ctx.lineTo(656, 605);
+        ctx.lineTo(668, 605);
+        ctx.lineTo(668, 568);
+        ctx.lineTo(682, 568);
+        ctx.closePath();
+        ctx.fill();
+
+        // -----------------------------------------------------------------------
+        // ACTIVE SILHOUETTE TOWER CRANE & CONSTRUCTION CREW ON ROOF (x=460, y=622)
+        // -----------------------------------------------------------------------
+        drawConstructionSite(t, 460, 622);
+      }
+
+      function drawConstructionSite(t, baseX, roofY) {
+        ctx.save();
+        ctx.strokeStyle = PALETTE.midTower;
+        ctx.fillStyle = PALETTE.midTower;
+
+        const mastTopY = roofY - 126;
+
+        // Open-lattice crane mast
+        ctx.lineWidth = 2.4;
+        ctx.strokeRect(baseX - 6, mastTopY, 12, 126);
+        ctx.beginPath();
+        for (let y = mastTopY; y < roofY; y += 18) {
+          ctx.moveTo(baseX - 6, y);
+          ctx.lineTo(baseX + 6, y + 18);
+          ctx.moveTo(baseX + 6, y);
+          ctx.lineTo(baseX - 6, y + 18);
+        }
+        ctx.stroke();
+
+        // Operator cab & peak A-frame
+        ctx.fillRect(baseX - 10, mastTopY - 8, 16, 12);
+        ctx.beginPath();
+        ctx.moveTo(baseX - 6, mastTopY - 8);
+        ctx.lineTo(baseX, mastTopY - 28);
+        ctx.lineTo(baseX + 6, mastTopY - 8);
+        ctx.stroke();
+
+        // Slewing jib & counter-jib (slews gently between left pick-up and right drop-off)
+        // 30-second repeating work cycle: 0..15s hoist from right, 15..30s swing & lower on left
+        const cycle = (t % 30) / 30;
+        let jibReach = 1.0; // foreshortening factor (-1 = left, +1 = right)
+        let trolleyFrac = 0.72;
+        let hoistLen = 36;
+        let hasPayload = false;
+
+        if (cycle < 0.2) {
+          // Lower hook on right side (x > baseX)
+          const p = smoothstep(0, 0.2, cycle);
+          jibReach = 0.92;
+          trolleyFrac = 0.75;
+          hoistLen = lerp(28, 86, p);
+          hasPayload = false;
+        } else if (cycle < 0.4) {
+          // Hoist steel I-beam payload upward
+          const p = smoothstep(0.2, 0.4, cycle);
+          jibReach = 0.92;
+          trolleyFrac = 0.75;
+          hoistLen = lerp(86, 26, p);
+          hasPayload = true;
+        } else if (cycle < 0.65) {
+          // Slew jib across mast from right (+0.92) to left (-0.95)
+          const p = easeInOutCubic((cycle - 0.4) / 0.25);
+          jibReach = lerp(0.92, -0.95, p);
+          trolleyFrac = lerp(0.75, 0.68, p);
+          hoistLen = 26 + Math.sin(p * Math.PI) * 6;
+          hasPayload = true;
+        } else if (cycle < 0.82) {
+          // Lower beam onto upper roof deck
+          const p = smoothstep(0.65, 0.82, cycle);
+          jibReach = -0.95;
+          trolleyFrac = 0.68;
+          hoistLen = lerp(26, 78, p);
+          hasPayload = true;
+        } else {
+          // Raise empty hook & slew back
+          const p = easeInOutCubic((cycle - 0.82) / 0.18);
+          jibReach = lerp(-0.95, 0.92, p);
+          trolleyFrac = lerp(0.68, 0.75, p);
+          hoistLen = lerp(78, 28, p);
+          hasPayload = false;
+        }
+
+        const jibLen = 96 * jibReach;
+        const counterLen = -34 * jibReach;
+        const jibY = mastTopY - 4;
+
+        // Main horizontal jib truss
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(baseX + counterLen, jibY);
+        ctx.lineTo(baseX + jibLen, jibY);
+        ctx.stroke();
+
+        // Guy cables from peak to jib tips
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(baseX, mastTopY - 28);
+        ctx.lineTo(baseX + jibLen * 0.88, jibY);
+        ctx.moveTo(baseX, mastTopY - 28);
+        ctx.lineTo(baseX + counterLen * 0.9, jibY);
+        ctx.stroke();
+
+        // Counterweight block
+        ctx.fillRect(baseX + counterLen - 6, jibY, 12, 12);
+
+        // Moving trolley & hoist cable
+        const trolleyX = baseX + jibLen * trolleyFrac;
+        ctx.fillRect(trolleyX - 4, jibY, 8, 5);
+
+        const hookY = jibY + hoistLen;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(trolleyX, jibY + 5);
+        ctx.lineTo(trolleyX, hookY);
+        ctx.stroke();
+
+        // Hook block
+        ctx.fillRect(trolleyX - 3, hookY, 6, 5);
+
+        // Suspended steel beam payload with gentle pendulum sway
+        if (hasPayload) {
+          const sway = Math.sin(t * 3.2) * 0.06;
+          ctx.save();
+          ctx.translate(trolleyX, hookY + 7);
+          ctx.rotate(sway);
+          // Slings
+          ctx.beginPath();
+          ctx.moveTo(0, -2);
+          ctx.lineTo(-14, 7);
+          ctx.moveTo(0, -2);
+          ctx.lineTo(14, 7);
+          ctx.stroke();
+          // Steel beam
+          ctx.fillRect(-18, 7, 36, 4.5);
+          ctx.restore();
+        }
+
+        // Two tiny silhouetted construction workers on the mid-tower roof (y = roofY)
+        // Worker 1: Walks back and forth guiding the crane load with raised signal arm
+        const w1X = baseX - 24 + Math.sin(t * 0.85) * 14;
+        const w1Step = Math.sin(t * 6.5);
+        drawTinyWorker(w1X, roofY, w1Step, true, t);
+
+        // Worker 2: Crouches/stands near steel frame assembling beam with rhythmic hammer/tool motion
+        const w2X = baseX + 20;
+        drawTinyWorker(w2X, roofY, 0, false, t);
+
+        ctx.restore();
+      }
+
+      function drawTinyWorker(x, footY, stepPhase, isSignaling, t) {
+        ctx.save();
+        ctx.translate(x, footY);
+        ctx.fillStyle = PALETTE.midTower;
+        ctx.strokeStyle = PALETTE.midTower;
+        ctx.lineWidth = 1.8;
+        ctx.lineCap = "round";
+
+        // Legs
+        ctx.beginPath();
+        ctx.moveTo(0, -7);
+        ctx.lineTo(-2.5 + stepPhase * 2.5, 0);
+        ctx.moveTo(0, -7);
+        ctx.lineTo(2.5 - stepPhase * 2.5, 0);
+        ctx.stroke();
+
+        // Torso
+        ctx.fillRect(-2, -14, 4, 7.5);
+
+        // Hardhat head
+        ctx.beginPath();
+        ctx.arc(0, -16.5, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(-3.2, -17.5, 6.4, 1.4);
+
+        // Articulated Arm action
+        ctx.beginPath();
+        if (isSignaling) {
+          // Raising signal arm overhead to direct crane operator
+          const wave = Math.sin(t * 5.0) * 0.45;
+          ctx.moveTo(0, -13);
+          ctx.lineTo(5 * Math.cos(-1.1 + wave), -13 + 6 * Math.sin(-1.1 + wave));
+        } else {
+          // Rhythmic assembly arm motion
+          const work = Math.sin(t * 7.5) * 0.5;
+          ctx.moveTo(0, -13);
+          ctx.lineTo(-5, -10 + work * 3);
+        }
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // -------------------------------------------------------------------------
+      // 4. HELICOPTER FLY-BY & ROOFTOP HOIST RESCUE OPERATION
+      // -------------------------------------------------------------------------
+      function drawHelicopter(t) {
+        // Continuous 60s flight path: enters left (0..18s), hovers near left-center spire (18..42s)
+        // lowering & raising rescue hoist basket, then climbs out across the moon (42..60s)
+        let hx = -90;
+        let hy = 355;
+        let pitch = 0.08;
+        let scale = 0.78;
+        let cableLen = 0;
+
+        if (t < 18) {
+          const p = easeInOutCubic(t / 18);
+          hx = lerp(-80, 215, p);
+          hy = lerp(330, 412, p) + Math.sin(t * 1.8) * 4;
+          pitch = lerp(0.14, -0.04, p);
+          scale = lerp(0.68, 0.85, p);
+        } else if (t < 42) {
+          // Hovering steady near spire with subtle wind drift
+          const p = (t - 18) / 24;
+          hx = 215 + Math.sin(t * 1.1) * 6;
+          hy = 412 + Math.cos(t * 1.5) * 5;
+          pitch = Math.sin(t * 1.3) * 0.03;
+          scale = 0.85;
+
+          // Lower hoist basket (19..26s), hold at spire deck (26..33s), retract basket (33..40s)
+          if (p < 0.35) {
+            cableLen = smoothstep(0.04, 0.35, p) * 145;
+          } else if (p < 0.65) {
+            cableLen = 145;
+          } else {
+            cableLen = (1 - smoothstep(0.65, 0.94, p)) * 145;
+          }
+        } else {
+          // Climb smoothly across upper-right sky right past the full moon!
+          const p = easeInOutCubic((t - 42) / 18);
+          hx = lerp(215, 810, p);
+          hy = lerp(412, 235, p) + Math.sin(t * 2.0) * 3;
+          pitch = lerp(0.04, 0.16, smoothstep(42, 47, t));
+          scale = lerp(0.85, 0.72, p);
+        }
+
+        ctx.save();
+        ctx.translate(hx, hy);
+        ctx.rotate(pitch);
+        ctx.scale(scale, scale);
+
+        ctx.fillStyle = PALETTE.fgTower;
+        ctx.strokeStyle = PALETTE.fgTower;
+
+        // Sleek helicopter fuselage & cockpit nose
+        ctx.beginPath();
+        ctx.moveTo(26, 0);
+        ctx.quadraticCurveTo(28, -10, 8, -12);
+        ctx.lineTo(-14, -12);
+        ctx.lineTo(-46, -5);
+        ctx.lineTo(-46, -1);
+        ctx.lineTo(-16, 6);
+        ctx.quadraticCurveTo(10, 10, 26, 0);
+        ctx.closePath();
+        ctx.fill();
+
+        // Cockpit window cutout
+        ctx.fillStyle = PALETTE.sky;
+        ctx.beginPath();
+        ctx.moveTo(22, -1);
+        ctx.quadraticCurveTo(21, -8, 9, -9);
+        ctx.lineTo(9, -1);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = PALETTE.fgTower;
+
+        // Landing skids
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-10, 7);
+        ctx.lineTo(-12, 13);
+        ctx.moveTo(10, 7);
+        ctx.lineTo(12, 13);
+        ctx.moveTo(-18, 13);
+        ctx.lineTo(18, 13);
+        ctx.quadraticCurveTo(22, 13, 24, 10);
+        ctx.stroke();
+
+        // Rotor mast & spinning main rotor disc (strobing clean flat blades at 24 FPS)
+        ctx.fillRect(-3, -18, 4, 6);
+        const bladeHalfW = 48 * Math.abs(Math.cos(t * 19.0));
+        ctx.fillRect(-1 - Math.max(8, bladeHalfW), -19.5, Math.max(16, bladeHalfW * 2), 2.5);
+
+        // Tail rotor disc
+        ctx.beginPath();
+        ctx.arc(-47, -4, 7, 0, Math.PI * 2);
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        // Rescue hoist arm & lowered basket during hover phase
+        if (cableLen > 1) {
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(4, -8);
+          ctx.lineTo(8, -8);
+          ctx.lineTo(8, cableLen);
+          ctx.stroke();
+
+          // Rescue basket with tiny waving occupant
+          const bx = 8;
+          const by = cableLen;
+          ctx.fillRect(bx - 6, by, 12, 7);
+          ctx.strokeRect(bx - 6, by - 5, 12, 12);
+          // Tiny passenger silhouette inside basket
+          ctx.beginPath();
+          ctx.arc(bx, by - 7, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      // -------------------------------------------------------------------------
+      // 5. FOREGROUND CITY SILHOUETTE (#121C22) + ELEVATED TRAIN & STREET TRANSIT
+      // -------------------------------------------------------------------------
+      // Foreground rooftop segments defining the exact parkour course across the 720px skyline
+      const FOREGROUND_BUILDINGS = [
+        // Bldg 0: Left domed turret building (x: 0..68, roof y: 832)
+        { id: 0, x0: 0,   x1: 68,  y0: 832, y1: 832, type: "dome" },
+        // Bldg 1: Low flat terrace (x: 68..122, roof y: 928)
+        { id: 1, x0: 68,  x1: 122, y0: 928, y1: 928, type: "flat" },
+        // Bldg 2: Tall dark crown skyscraper (x: 132..196, roof y: 768)
+        { id: 2, x0: 132, x1: 196, y0: 768, y1: 768, type: "crown" },
+        // Bldg 3: Narrow mid-height block (x: 204..250, roof y: 856)
+        { id: 3, x0: 204, x1: 250, y0: 856, y1: 856, type: "flat" },
+        // Bldg 4: Classic domed Art-Deco tower (x: 258..330, roof y: 816)
+        { id: 4, x0: 258, x1: 330, y0: 816, y1: 816, type: "dome" },
+        // Bldg 5: Slanted wedge rooftop (x: 338..384, roof slopes up from y=865 to y=836)
+        { id: 5, x0: 338, x1: 384, y0: 865, y1: 836, type: "slant" },
+        // Bldg 6: Lower flat mid-block (x: 384..434, roof y: 920)
+        { id: 6, x0: 384, x1: 434, y0: 920, y1: 920, type: "flat" },
+        // Bldg 7: Stepped wedding-cake tower (x: 440..506, roof y: 826)
+        { id: 7, x0: 440, x1: 506, y0: 826, y1: 826, type: "stepped" },
+        // Bldg 8: Narrow elevator shaft tower (x: 514..548, roof y: 858)
+        { id: 8, x0: 514, x1: 548, y0: 858, y1: 858, type: "flat" },
+        // Bldg 9: Stepped terrace block (x: 556..636, roof y: 882)
+        { id: 9, x0: 556, x1: 636, y0: 882, y1: 882, type: "terrace" },
+        // Bldg 10: Right sloped modern tower (x: 644..720, roof slopes from y=854 to y=836)
+        { id: 10, x0: 644, x1: 720, y0: 854, y1: 836, type: "slant" }
+      ];
+
+      function drawForegroundSkyline(t, antennaBend, hvacTilt) {
+        ctx.fillStyle = PALETTE.fgTower;
+
+        // Solid urban base below y = 1045 down to bottom edge
+        ctx.fillRect(0, 1045, W, H - 1045);
+
+        // Draw each foreground silhouette building matching reference architecture
+        for (let i = 0; i < FOREGROUND_BUILDINGS.length; i++) {
+          const b = FOREGROUND_BUILDINGS[i];
+          const w = b.x1 - b.x0;
+          const cx = (b.x0 + b.x1) * 0.5;
+
+          if (b.type === "dome") {
+            ctx.beginPath();
+            ctx.moveTo(b.x0, 1060);
+            ctx.lineTo(b.x0, b.y0);
+            ctx.lineTo(cx - 16, b.y0);
+            ctx.arc(cx, b.y0, 16, Math.PI, 0, false);
+            ctx.lineTo(b.x1, b.y0);
+            ctx.lineTo(b.x1, 1060);
+            ctx.closePath();
+            ctx.fill();
+
+            // Spire on dome
+            ctx.fillRect(cx - 1.5, b.y0 - 26, 3, 12);
+          } else if (b.type === "crown") {
+            ctx.fillRect(b.x0, b.y0, w, 1060 - b.y0);
+            // Stepped crown cap
+            ctx.fillRect(b.x0 + 10, b.y0 - 10, w - 20, 10);
+            ctx.fillRect(b.x0 + 20, b.y0 - 16, w - 40, 6);
+          } else if (b.type === "slant") {
+            ctx.beginPath();
+            ctx.moveTo(b.x0, 1060);
+            ctx.lineTo(b.x0, b.y0);
+            ctx.lineTo(b.x1, b.y1);
+            ctx.lineTo(b.x1, 1060);
+            ctx.closePath();
+            ctx.fill();
+          } else if (b.type === "stepped") {
+            ctx.fillRect(b.x0, b.y0, w, 1060 - b.y0);
+            ctx.fillRect(b.x0 + 10, b.y0 - 12, w - 20, 12);
+            ctx.fillRect(b.x0 + 20, b.y0 - 22, w - 40, 10);
+            ctx.fillRect(cx - 1.5, b.y0 - 36, 3, 14);
+          } else if (b.type === "terrace") {
+            ctx.fillRect(b.x0, b.y0, w * 0.68, 1060 - b.y0);
+            ctx.fillRect(b.x0 + w * 0.68, b.y0 + 36, w * 0.32, 1060 - (b.y0 + 36));
+          } else {
+            ctx.fillRect(b.x0, b.y0, w, 1060 - b.y0);
+          }
+        }
+
+        // Interactive Rooftop Props (react when runners vault or grab them!)
+        // 1. Rooftop HVAC Box on Bldg 4 (x=270, y=816) - tilts slightly when vaulted
+        ctx.save();
+        ctx.translate(270, 816);
+        ctx.rotate(hvacTilt);
+        ctx.fillRect(-10, -11, 20, 11);
+        ctx.restore();
+
+        // 2. Flexible Whip Antenna on Bldg 7 edge (x=502, y=826) - springs back when runner leaps past
+        ctx.save();
+        ctx.translate(502, 826);
+        ctx.strokeStyle = PALETTE.fgTower;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(antennaBend * 0.5, -18, antennaBend, -34);
+        ctx.stroke();
+        ctx.restore();
+
+        // 3. Exterior Maintenance Ladder between Bldg 1 (y=928) and Bldg 2 (x=132, y=768)
+        ctx.strokeStyle = PALETTE.fgTower;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(126, 768);
+        ctx.lineTo(126, 928);
+        ctx.moveTo(133, 768);
+        ctx.lineTo(133, 928);
+        for (let ly = 776; ly <= 924; ly += 10) {
+          ctx.moveTo(126, ly);
+          ctx.lineTo(133, ly);
+        }
+        ctx.stroke();
+
+        // Subtle sparse architectural window slits in foreground dark towers (minimal flat vector style)
+        ctx.fillStyle = PALETTE.windowGlow;
+        const winCoords = [
+          [150, 805], [166, 805], [150, 835], [166, 865],
+          [278, 845], [298, 845], [278, 875],
+          [460, 855], [478, 855], [460, 885],
+          [668, 875], [688, 875], [668, 905]
+        ];
+        for (let w = 0; w < winCoords.length; w++) {
+          const [wx, wy] = winCoords[w];
+          // Occasional natural light toggle
+          if (Math.sin(t * 0.35 + w * 1.9) > -0.65) {
+            ctx.fillRect(wx, wy, 5, 11);
+          }
+        }
+      }
+
+      // Elevated Commuter Train & Lower Street Cars moving across the lower foreground
+      function drawUrbanTransit(t) {
+        // 1. Elevated Viaduct Track at y = 1095 across foreground silhouette
+        const trackY = 1095;
+        ctx.fillStyle = PALETTE.fgTower;
+        ctx.fillRect(0, trackY, W, 6);
+
+        // Viaduct support pillars
+        for (let px = 45; px < W; px += 110) {
+          ctx.fillRect(px, trackY + 6, 12, 185);
+        }
+
+        // Sleek 4-car silhouette commuter train gliding smoothly across viaduct (2 full passes in 60s)
+        const trainCycle = ((t * 48) % (W + 460)) - 230;
+        const carW = 54;
+        const carH = 14;
+        const gap = 4;
+
+        for (let c = 0; c < 4; c++) {
+          const cx = trainCycle - c * (carW + gap);
+          ctx.fillStyle = PALETTE.fgTower;
+          ctx.beginPath();
+          ctx.roundRect(cx, trackY - carH - 1, carW, carH, 3);
+          ctx.fill();
+
+          // Crisp mist-grey passenger window strip on train
+          ctx.fillStyle = PALETTE.sky;
+          for (let wx = cx + 6; wx < cx + carW - 8; wx += 9) {
+            ctx.fillRect(wx, trackY - carH + 3, 5, 4);
+          }
+        }
+
+        // 2. Lower Street Boulevard at y = 1228 with passing silhouette vehicles
+        const roadY = 1228;
+        ctx.fillStyle = PALETTE.fgTower;
+        ctx.fillRect(0, roadY, W, H - roadY);
+
+        // Subtle lighter road surface strip so silhouette cars are clearly readable
+        ctx.fillStyle = "#24333C";
+        ctx.fillRect(0, roadY - 2, W, 18);
+
+        // Vehicles driving left-to-right and right-to-left
+        const vehicles = [
+          { x0: -60, speed: 62, dir: 1, w: 28, h: 10, y: roadY + 4 },
+          { x0: 320, speed: 54, dir: 1, w: 36, h: 12, y: roadY + 4 },
+          { x0: 780, speed: -68, dir: -1, w: 26, h: 9, y: roadY + 11 },
+          { x0: 410, speed: -58, dir: -1, w: 32, h: 11, y: roadY + 11 }
+        ];
+
+        for (let v = 0; v < vehicles.length; v++) {
+          const car = vehicles[v];
+          const span = W + 160;
+          let vx = car.x0 + car.speed * t;
+          if (car.dir > 0) {
+            vx = ((vx + 80) % span) - 80;
+          } else {
+            vx = W + 80 - (((W + 80 - vx) % span + span) % span);
+          }
+
+          ctx.fillStyle = PALETTE.fgTower;
+          // Car body + cabin roof
+          ctx.fillRect(vx - car.w * 0.5, car.y - car.h, car.w, car.h * 0.6);
+          ctx.fillRect(vx - car.w * 0.28, car.y - car.h * 1.4, car.w * 0.56, car.h * 0.45);
+
+          // Crisp subtle headlight cone wedge
+          ctx.fillStyle = "rgba(243, 245, 247, 0.28)";
+          ctx.beginPath();
+          const noseX = vx + car.dir * (car.w * 0.5);
+          ctx.moveTo(noseX, car.y - car.h * 0.55);
+          ctx.lineTo(noseX + car.dir * 34, car.y - car.h * 0.9);
+          ctx.lineTo(noseX + car.dir * 34, car.y - car.h * 0.1);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      // -------------------------------------------------------------------------
+      // 6. ARTICULATED PARKOUR COURIER & PURSUER CHASE ACROSS THE SKYLINE
+      // -------------------------------------------------------------------------
+      // Keyframe-interpolated continuous 60-second rooftop parkour route:
+      // Each waypoint specifies: { t, x, y, action, facing }
+      // Actions: "run", "jump", "vault", "climb", "slide", "roll", "look"
+      const COURIER_KEYFRAMES = [
+        { t: 0.0,  x: 16,  y: 832, action: "run",   facing: 1 },
+        { t: 2.2,  x: 64,  y: 832, action: "run",   facing: 1 },
+        // Drop-leap from Bldg 0 (y=832) to Bldg 1 (y=928)
+        { t: 3.4,  x: 82,  y: 928, action: "jump",  facing: 1 },
+        { t: 4.0,  x: 86,  y: 928, action: "roll",  facing: 1 },
+        { t: 5.5,  x: 124, y: 928, action: "run",   facing: 1 },
+        // Climb exterior maintenance ladder up Bldg 2 (y=928 -> y=768)
+        { t: 9.8,  x: 129, y: 768, action: "climb", facing: 1 },
+        // Sprint across crown of Bldg 2 (x: 134 -> 194, y=768)
+        { t: 12.2, x: 194, y: 768, action: "run",   facing: 1 },
+        // Leap across alley to Bldg 3 (x=208, y=856)
+        { t: 13.5, x: 210, y: 856, action: "jump",  facing: 1 },
+        { t: 15.0, x: 248, y: 856, action: "run",   facing: 1 },
+        // Leap up onto Domed Bldg 4 (x=260, y=816)
+        { t: 16.2, x: 262, y: 816, action: "jump",  facing: 1 },
+        // Vault over HVAC unit at x=270!
+        { t: 17.0, x: 274, y: 816, action: "vault", facing: 1 },
+        // Run over dome apex (x=294, y=800) to right edge (x=328, y=816)
+        { t: 19.2, x: 328, y: 816, action: "run",   facing: 1 },
+        // Leap onto Slanted Bldg 5 (x=340, y=865) & slide/sprint up slope to x=382, y=836
+        { t: 20.4, x: 340, y: 865, action: "jump",  facing: 1 },
+        { t: 22.2, x: 382, y: 836, action: "run",   facing: 1 },
+        // Drop onto Bldg 6 (x=394, y=920) & sprint to x=432
+        { t: 23.3, x: 394, y: 920, action: "jump",  facing: 1 },
+        { t: 25.0, x: 432, y: 920, action: "run",   facing: 1 },
+        // Double-jump & mantle up onto Stepped Bldg 7 (x=444, y=826)
+        { t: 26.6, x: 444, y: 826, action: "jump",  facing: 1 },
+        { t: 29.2, x: 502, y: 826, action: "run",   facing: 1 },
+        // Leap past whip antenna to Bldg 8 (x=518, y=858)
+        { t: 30.4, x: 518, y: 858, action: "jump",  facing: 1 },
+        { t: 31.6, x: 546, y: 858, action: "run",   facing: 1 },
+        // Leap onto Terrace Bldg 9 (x=560, y=882) & sprint across
+        { t: 32.8, x: 560, y: 882, action: "jump",  facing: 1 },
+        { t: 35.4, x: 632, y: 882, action: "run",   facing: 1 },
+        // Leap onto Right Slanted Tower Bldg 10 (x=648, y=854) & run up to peak (x=706, y=838)
+        { t: 36.8, x: 648, y: 854, action: "jump",  facing: 1 },
+        { t: 39.2, x: 704, y: 838, action: "run",   facing: 1 },
+        // Pause briefly at right skyline edge, turn around to face pursuer, and sprint back!
+        { t: 40.6, x: 704, y: 838, action: "look",  facing: -1 },
+        { t: 43.2, x: 648, y: 854, action: "slide", facing: -1 },
+        { t: 44.6, x: 632, y: 882, action: "jump",  facing: -1 },
+        { t: 47.2, x: 560, y: 882, action: "run",   facing: -1 },
+        { t: 48.5, x: 546, y: 858, action: "jump",  facing: -1 },
+        { t: 49.7, x: 518, y: 858, action: "run",   facing: -1 },
+        { t: 51.0, x: 502, y: 826, action: "jump",  facing: -1 },
+        { t: 53.6, x: 444, y: 826, action: "run",   facing: -1 },
+        { t: 55.0, x: 432, y: 920, action: "jump",  facing: -1 },
+        { t: 56.8, x: 390, y: 920, action: "run",   facing: -1 },
+        { t: 58.2, x: 380, y: 836, action: "jump",  facing: -1 },
+        { t: 60.0, x: 340, y: 865, action: "run",   facing: -1 }
+      ];
+
+      function sampleRunnerPose(t) {
+        const clampedT = clamp(t, 0, TOTAL_SECONDS);
+        let idx = 0;
+        for (let i = 0; i < COURIER_KEYFRAMES.length - 1; i++) {
+          if (clampedT >= COURIER_KEYFRAMES[i].t && clampedT <= COURIER_KEYFRAMES[i + 1].t) {
+            idx = i;
+            break;
+          }
+        }
+
+        const k0 = COURIER_KEYFRAMES[idx];
+        const k1 = COURIER_KEYFRAMES[Math.min(idx + 1, COURIER_KEYFRAMES.length - 1)];
+        const span = Math.max(0.001, k1.t - k0.t);
+        const p = clamp((clampedT - k0.t) / span, 0, 1);
+
+        let x = lerp(k0.x, k1.x, p);
+        let y = lerp(k0.y, k1.y, p);
+        const action = k1.action;
+        const facing = k1.facing;
+
+        // Follow dome curve on Bldg 4 when running across x = 278..310
+        if (x >= 278 && x <= 310 && Math.abs(y - 816) < 4) {
+          const dx = x - 294;
+          y = 816 - Math.sqrt(Math.max(0, 256 - dx * dx));
+        }
+
+        // Parabolic jump arc when action is "jump" or "vault"
+        let jumpArc = 0;
+        if (action === "jump") {
+          const peakH = 26 + Math.abs(k1.y - k0.y) * 0.22;
+          jumpArc = Math.sin(p * Math.PI) * peakH;
+          y -= jumpArc;
+        } else if (action === "vault") {
+          jumpArc = Math.sin(p * Math.PI) * 18;
+          y -= jumpArc;
+        }
+
+        return { x, y, action, facing, p, jumpArc };
+      }
+
+      // Draw an articulated human silhouette runner with natural biomechanics & flowing scarf
+      function drawArticulatedRunner(pose, t, isPursuer) {
+        const { x, y, action, facing, p } = pose;
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(facing, 1);
+
+        ctx.fillStyle = PALETTE.fgTower;
+        ctx.strokeStyle = PALETTE.fgTower;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        // Scale slightly for pursuer vs courier
+        const s = isPursuer ? 1.04 : 0.96;
+        ctx.scale(s, s);
+
+        let hipY = -12;
+        let torsoLean = 0.26;
+        let lThigh = 0, lKnee = 0, rThigh = 0, rKnee = 0;
+        let lShoulder = 0, lElbow = 0, rShoulder = 0, rElbow = 0;
+
+        if (action === "run" || action === "slide") {
+          const strideFreq = action === "slide" ? 4.5 : 11.5;
+          const phase = t * strideFreq + (isPursuer ? 1.4 : 0);
+          const swing = Math.sin(phase);
+          hipY = -12 - Math.abs(Math.cos(phase)) * 2.2;
+          torsoLean = action === "slide" ? -0.35 : 0.28;
+
+          lThigh = swing * 0.78;
+          lKnee = Math.max(0, -swing) * 1.15 + 0.25;
+          rThigh = -swing * 0.78;
+          rKnee = Math.max(0, swing) * 1.15 + 0.25;
+
+          lShoulder = -swing * 0.72;
+          lElbow = -0.85;
+          rShoulder = swing * 0.72;
+          rElbow = -0.85;
+        } else if (action === "jump" || action === "vault") {
+          // Dynamic mid-air parkour hurdle pose
+          hipY = -12;
+          torsoLean = action === "vault" ? 0.55 : 0.35;
+          lThigh = -0.85 + p * 0.4;
+          lKnee = 1.15;
+          rThigh = 0.65 - p * 0.35;
+          rKnee = 0.75;
+
+          lShoulder = action === "vault" ? 0.9 : -0.95;
+          lElbow = -0.4;
+          rShoulder = 0.75;
+          rElbow = -0.6;
+        } else if (action === "roll") {
+          // Parkour shoulder tuck roll upon landing
+          const rollAngle = p * Math.PI * 2;
+          ctx.translate(0, -7);
+          ctx.rotate(rollAngle);
+          ctx.beginPath();
+          ctx.arc(0, 0, 6.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+          return;
+        } else if (action === "climb") {
+          // Vertical ladder climbing limb cycle
+          const climbPhase = t * 8.5;
+          const cSwing = Math.sin(climbPhase);
+          hipY = -12;
+          torsoLean = 0.08;
+          lThigh = -0.6 + cSwing * 0.45;
+          lKnee = 1.0 - cSwing * 0.4;
+          rThigh = -0.6 - cSwing * 0.45;
+          rKnee = 1.0 + cSwing * 0.4;
+
+          lShoulder = -2.2 - cSwing * 0.55;
+          lElbow = -0.5;
+          rShoulder = -2.2 + cSwing * 0.55;
+          rElbow = -0.5;
+        } else if (action === "look") {
+          // Alert lookout crouch at skyline ledge
+          hipY = -10.5;
+          torsoLean = 0.18;
+          lThigh = -0.42;
+          lKnee = 0.75;
+          rThigh = 0.32;
+          rKnee = 0.45;
+          lShoulder = -0.35;
+          lElbow = -0.9;
+          rShoulder = 0.3;
+          rElbow = -0.5;
+        }
+
+        // Draw Articulated Legs
+        ctx.lineWidth = 2.6;
+        const thighLen = 6.2;
+        const shinLen = 6.0;
+
+        // Back leg
+        const lkX = Math.sin(lThigh) * thighLen;
+        const lkY = hipY + Math.cos(lThigh) * thighLen;
+        const lfX = lkX + Math.sin(lThigh - lKnee) * shinLen;
+        const lfY = lkY + Math.cos(lThigh - lKnee) * shinLen;
+        ctx.beginPath();
+        ctx.moveTo(0, hipY);
+        ctx.lineTo(lkX, lkY);
+        ctx.lineTo(lfX, lfY);
+        ctx.stroke();
+
+        // Front leg
+        const rkX = Math.sin(rThigh) * thighLen;
+        const rkY = hipY + Math.cos(rThigh) * thighLen;
+        const rfX = rkX + Math.sin(rThigh - rKnee) * shinLen;
+        const rfY = rkY + Math.cos(rThigh - rKnee) * shinLen;
+        ctx.beginPath();
+        ctx.moveTo(0, hipY);
+        ctx.lineTo(rkX, rkY);
+        ctx.lineTo(rfX, rfY);
+        ctx.stroke();
+
+        // Torso & Head
+        ctx.save();
+        ctx.translate(0, hipY);
+        ctx.rotate(torsoLean);
+
+        // Torso segment
+        ctx.lineWidth = 3.4;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -9.5);
+        ctx.stroke();
+
+        // Courier Messenger Backpack (courier only)
+        if (!isPursuer) {
+          ctx.fillRect(-4.2, -8.5, 3.2, 6.5);
+        }
+
+        // Head
+        ctx.beginPath();
+        ctx.arc(0.5, -13, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Flowing Courier Scarf Ribbon trailing behind neck!
+        if (!isPursuer) {
+          const flutter1 = Math.sin(t * 14.0) * 2.5;
+          const flutter2 = Math.cos(t * 11.0) * 3.5;
+          ctx.lineWidth = 1.9;
+          ctx.beginPath();
+          ctx.moveTo(-1, -10.5);
+          ctx.quadraticCurveTo(-8, -11 + flutter1, -16, -9 + flutter2);
+          ctx.stroke();
+        }
+
+        // Articulated Arms
+        ctx.lineWidth = 2.1;
+        const upperArm = 4.6;
+        const foreArm = 4.4;
+
+        // Back arm
+        const leX = Math.sin(lShoulder) * upperArm;
+        const leY = -8.5 + Math.cos(lShoulder) * upperArm;
+        const lhX = leX + Math.sin(lShoulder + lElbow) * foreArm;
+        const lhY = leY + Math.cos(lShoulder + lElbow) * foreArm;
+        ctx.beginPath();
+        ctx.moveTo(0, -8.5);
+        ctx.lineTo(leX, leY);
+        ctx.lineTo(lhX, lhY);
+        ctx.stroke();
+
+        // Front arm
+        const reX = Math.sin(rShoulder) * upperArm;
+        const reY = -8.5 + Math.cos(rShoulder) * upperArm;
+        const rhX = reX + Math.sin(rShoulder + rElbow) * foreArm;
+        const rhY = reY + Math.cos(rShoulder + rElbow) * foreArm;
+        ctx.beginPath();
+        ctx.moveTo(0, -8.5);
+        ctx.lineTo(reX, reY);
+        ctx.lineTo(rhX, rhY);
+        ctx.stroke();
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      // -------------------------------------------------------------------------
+      // 7. FLOCK OF BIRDS WHEELING OVER CITY & SCATTERING FROM LEDGES
+      // -------------------------------------------------------------------------
+      function drawSkylineBirds(t, courierPose) {
+        const birds = [
+          { cx: 215, cy: 520, rx: 95, ry: 28, speed: 0.48, phase: 0.0, scale: 0.9 },
+          { cx: 215, cy: 520, rx: 112, ry: 34, speed: 0.48, phase: 0.55, scale: 0.8 },
+          { cx: 215, cy: 520, rx: 82, ry: 22, speed: 0.48, phase: 1.15, scale: 0.72 },
+          { cx: 475, cy: 465, rx: 105, ry: 30, speed: -0.42, phase: 2.1, scale: 0.85 },
+          { cx: 475, cy: 465, rx: 120, ry: 35, speed: -0.42, phase: 2.7, scale: 0.75 }
+        ];
+
+        for (let i = 0; i < birds.length; i++) {
+          const b = birds[i];
+          const angle = t * b.speed + b.phase;
+          const bx = b.cx + Math.cos(angle) * b.rx;
+          const by = b.cy + Math.sin(angle) * b.ry;
+          const flap = Math.sin(t * 6.8 + b.phase * 3);
+
+          ctx.save();
+          ctx.translate(bx, by);
+          ctx.scale(b.scale, b.scale);
+          ctx.strokeStyle = PALETTE.midTower;
+          ctx.lineWidth = 2.0;
+          ctx.lineCap = "round";
+
+          ctx.beginPath();
+          ctx.moveTo(-10, -2 + flap * 6);
+          ctx.quadraticCurveTo(-4, -5 - flap * 2, 0, 0);
+          ctx.quadraticCurveTo(4, -5 - flap * 2, 10, -2 + flap * 6);
+          ctx.stroke();
+
+          ctx.restore();
+        }
+
+        // Two ledge-perched birds on Bldg 4 dome (x=312, y=812) that scatter upward when courier approaches!
+        const distToCourier = Math.abs(courierPose.x - 312);
+        const scatter = clamp(1 - distToCourier / 75, 0, 1);
+        for (let p = 0; p < 2; p++) {
+          const px = 310 + p * 8 + scatter * (24 + p * 18);
+          const py = 813 - scatter * (42 + p * 16) - Math.sin(t * 10 + p) * scatter * 4;
+          const flap = scatter > 0.05 ? Math.sin(t * 11 + p) * 5 : 0;
+
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.strokeStyle = PALETTE.fgTower;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(-6, flap);
+          ctx.lineTo(0, -2);
+          ctx.lineTo(6, flap);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // -------------------------------------------------------------------------
+      // 8. MINIMAL TOP PROGRESS BAR & LIVE RUNNING TIMER (00:00 / 01:00)
+      // -------------------------------------------------------------------------
+      function formatMMSS(sec) {
+        const clamped = clamp(Math.floor(sec), 0, TOTAL_SECONDS);
+        const mins = Math.floor(clamped / 60);
+        const secs = clamped % 60;
+        return String(mins).padStart(2, "0") + ":" + String(secs).padStart(2, "0");
+      }
+
+      function drawTopHUD(elapsedSeconds) {
+        const progress = clamp(elapsedSeconds / TOTAL_SECONDS, 0, 1);
+
+        ctx.save();
+
+        // Razor-thin fixed progress bar at very top edge (y = 0..4)
+        const barH = 4;
+        ctx.fillStyle = PALETTE.hudTrack;
+        ctx.fillRect(0, 0, W, barH);
+
+        ctx.fillStyle = PALETTE.hudFill;
+        ctx.fillRect(0, 0, W * progress, barH);
+
+        // Minimal monospace timer top-right (00:00 / 01:00)
+        const timerText = `${formatMMSS(elapsedSeconds)} / 01:00`;
+        ctx.font = "600 18px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "top";
+        ctx.fillStyle = PALETTE.hudFill;
+        ctx.fillText(timerText, W - 20, 14);
+
+        ctx.restore();
+      }
+
+      // -------------------------------------------------------------------------
+      // 9. MASTER FRAME RENDERER & DETERMINISTIC 24 FPS LOOP
+      // -------------------------------------------------------------------------
+      function renderFrame(frameIndex) {
+        const t = frameIndex / FPS; // exact time in [0 .. 60]
+
+        // Sample courier pose & trailing pursuer pose (1.45s behind along the exact rooftop route)
+        const courierPose = sampleRunnerPose(t);
+        const pursuerPose = t >= 1.2 ? sampleRunnerPose(t - 1.45) : null;
+
+        // Compute reactive building physics from runners' positions
+        // 1. HVAC box tilts when either runner vaults across x=270..280
+        const courierHvacDist = Math.abs(courierPose.x - 274);
+        const pursuerHvacDist = pursuerPose ? Math.abs(pursuerPose.x - 274) : 999;
+        const minHvacDist = Math.min(courierHvacDist, pursuerHvacDist);
+        const hvacTilt = minHvacDist < 16 ? Math.sin((1 - minHvacDist / 16) * Math.PI) * 0.14 : 0;
+
+        // 2. Whip antenna at x=502 springs back and oscillates when runners leap past
+        const courierAntDist = Math.abs(courierPose.x - 504);
+        const pursuerAntDist = pursuerPose ? Math.abs(pursuerPose.x - 504) : 999;
+        const minAntDist = Math.min(courierAntDist, pursuerAntDist);
+        const antennaBend =
+          minAntDist < 22 ? Math.sin((1 - minAntDist / 22) * Math.PI * 2.5) * 9 : 0;
+
+        // Layer 1: Sky, Moon & Flat-Bottomed Pill Clouds
+        drawSkyAndClouds(t);
+
+        // Layer 2: Far Slate Skyline
+        drawFarSkyline();
+
+        // Layer 3: Mid Slate-Blue Skyline + Active Tower Crane & Construction Workers
+        drawMidSkylineAndCrane(t);
+
+        // Layer 4: Helicopter Fly-by & Rescue Hoist Operation
+        drawHelicopter(t);
+
+        // Layer 5: Foreground Charcoal-Navy Skyline + Interactive Rooftop Props
+        drawForegroundSkyline(t, antennaBend, hvacTilt);
+
+        // Layer 6: Wheeling & Scattering Skyline Birds
+        drawSkylineBirds(t, courierPose);
+
+        // Layer 7: Articulated Rooftop Parkour Courier & Pursuer Chase
+        if (pursuerPose) {
+          drawArticulatedRunner(pursuerPose, t, true);
+        }
+        drawArticulatedRunner(courierPose, t, false);
+
+        // Layer 8: Elevated Viaduct Commuter Train & Street Traffic
+        drawUrbanTransit(t);
+
+        // Layer 9: Minimal Top Progress Bar & Running Timer
+        drawTopHUD(t);
+      }
+
+      // Locked 24 FPS playback controller
+      let startTime = null;
+      let lastRenderedFrame = -1;
+
+      function animate(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+
+        const elapsedMs = now - startTime;
+        const rawFrame = Math.floor(elapsedMs / FRAME_INTERVAL);
+
+        // Play cleanly from 00:00 (frame 0) to 01:00 (frame 1440), hold 1s, then loop smoothly
+        const cycleFrames = TOTAL_FRAMES + FPS;
+        const clampedFrame = Math.min(TOTAL_FRAMES, rawFrame % cycleFrames);
+
+        if (clampedFrame !== lastRenderedFrame) {
+          lastRenderedFrame = clampedFrame;
+          renderFrame(clampedFrame);
+        }
+
+        requestAnimationFrame(animate);
+      }
+
+      // Render frame 0 immediately and launch 24 FPS animation loop
+      renderFrame(0);
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>
