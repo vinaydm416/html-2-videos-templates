@@ -27,14 +27,8 @@
 └── 🎭 STORIES_AND_ART/ (19)
 ```
 
----
-
-## 🌐 3D WEBSITES
-
-<a href="https://github.com/vinaydm416/html-2-vid/tree/main/3D%20WEBSITES" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/3D%20WEBSITES-20-teal?style=for-the-badge" alt="3D WEBSITES" /></a>
-
 <details>
-<summary><b>🌐 3D WEBSITES (20)</b></summary>
+<summary>🌐 <strong>3D WEBSITES</strong> (20)</summary>
 
 | # | Preview | Template |
 | --- | :---: | --- |
@@ -61,14 +55,8 @@
 
 </details>
 
----
-
-## 🤖 AI_AND_TECH
-
-<a href="https://github.com/vinaydm416/html-2-vid/tree/main/AI_AND_TECH" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/AI__AND__TECH-64-blue?style=for-the-badge" alt="AI_AND_TECH" /></a>
-
 <details>
-<summary><b>🤖 AI_AND_TECH (64)</b></summary>
+<summary>🤖 <strong>AI_AND_TECH</strong> (64)</summary>
 
 | # | Preview | Template |
 | --- | :---: | --- |
@@ -139,14 +127,8 @@
 
 </details>
 
----
-
-## 📁 EDITORIAL_AND_DESIGN
-
-<a href="https://github.com/vinaydm416/html-2-vid/tree/main/EDITORIAL_AND_DESIGN" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/EDITORIAL__AND__DESIGN-22-cyan?style=for-the-badge" alt="EDITORIAL_AND_DESIGN" /></a>
-
 <details>
-<summary><b>📁 EDITORIAL_AND_DESIGN (22)</b></summary>
+<summary>📁 <strong>EDITORIAL_AND_DESIGN</strong> (22)</summary>
 
 | # | Preview | Template |
 | --- | :---: | --- |
@@ -175,14 +157,8 @@
 
 </details>
 
----
-
-## 📁 FINANCE_AND_GEOPOLITICS
-
-<a href="https://github.com/vinaydm416/html-2-vid/tree/main/FINANCE_AND_GEOPOLITICS" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/FINANCE__AND__GEOPOLITICS-11-yellowgreen?style=for-the-badge" alt="FINANCE_AND_GEOPOLITICS" /></a>
-
 <details>
-<summary><b>📁 FINANCE_AND_GEOPOLITICS (11)</b></summary>
+<summary>📁 <strong>FINANCE_AND_GEOPOLITICS</strong> (11)</summary>
 
 | # | Preview | Template |
 | --- | :---: | --- |
@@ -200,14 +176,8 @@
 
 </details>
 
----
-
-## 📁 MATH_AND_APTITUDE
-
-<a href="https://github.com/vinaydm416/html-2-vid/tree/main/MATH_AND_APTITUDE" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/MATH__AND__APTITUDE-31-ff69b4?style=for-the-badge" alt="MATH_AND_APTITUDE" /></a>
-
 <details>
-<summary><b>📁 MATH_AND_APTITUDE (31)</b></summary>
+<summary>📁 <strong>MATH_AND_APTITUDE</strong> (31)</summary>
 
 | # | Preview | Template |
 | --- | :---: | --- |
@@ -245,14 +215,8 @@
 
 </details>
 
----
-
-## 📁 MOTION_REELS
-
-<a href="https://github.com/vinaydm416/html-2-vid/tree/main/MOTION_REELS" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/MOTION__REELS-41-informational?style=for-the-badge" alt="MOTION_REELS" /></a>
-
 <details>
-<summary><b>📁 MOTION_REELS (41)</b></summary>
+<summary>📁 <strong>MOTION_REELS</strong> (41)</summary>
 
 | # | Preview | Template |
 | --- | :---: | --- |
@@ -300,14 +264,8 @@
 
 </details>
 
----
-
-## 📁 NATURE_AND_SCENES
-
-<a href="https://github.com/vinaydm416/html-2-vid/tree/main/NATURE_AND_SCENES" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/NATURE__AND__SCENES-30-success?style=for-the-badge" alt="NATURE_AND_SCENES" /></a>
-
 <details>
-<summary><b>📁 NATURE_AND_SCENES (30)</b></summary>
+<summary>📁 <strong>NATURE_AND_SCENES</strong> (30)</summary>
 
 | # | Preview | Template |
 | --- | :---: | --- |
@@ -344,14 +302,8 @@
 
 </details>
 
----
-
-## 📁 PRODUCTIVITY_AND_BOOKS
-
-<a href="https://github.com/vinaydm416/html-2-vid/tree/main/PRODUCTIVITY_AND_BOOKS" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/PRODUCTIVITY__AND__BOOKS-8-important?style=for-the-badge" alt="PRODUCTIVITY_AND_BOOKS" /></a>
-
 <details>
-<summary><b>📁 PRODUCTIVITY_AND_BOOKS (8)</b></summary>
+<summary>📁 <strong>PRODUCTIVITY_AND_BOOKS</strong> (8)</summary>
 
 | # | Preview | Template |
 | --- | :---: | --- |
@@ -366,14 +318,8 @@
 
 </details>
 
----
-
-## 📁 PSYCHOLOGY
-
-<a href="https://github.com/vinaydm416/html-2-vid/tree/main/PSYCHOLOGY" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/PSYCHOLOGY-7-cyan?style=for-the-badge" alt="PSYCHOLOGY" /></a>
-
 <details>
-<summary><b>📁 PSYCHOLOGY (7)</b></summary>
+<summary>📁 <strong>PSYCHOLOGY</strong> (7)</summary>
 
 | # | Preview | Template |
 | --- | :---: | --- |
@@ -387,14 +333,8 @@
 
 </details>
 
----
-
-## 📁 SCIENCE_AND_ENGINEERING
-
-<a href="https://github.com/vinaydm416/html-2-vid/tree/main/SCIENCE_AND_ENGINEERING" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/SCIENCE__AND__ENGINEERING-45-yellowgreen?style=for-the-badge" alt="SCIENCE_AND_ENGINEERING" /></a>
-
 <details>
-<summary><b>📁 SCIENCE_AND_ENGINEERING (45)</b></summary>
+<summary>📁 <strong>SCIENCE_AND_ENGINEERING</strong> (45)</summary>
 
 | # | Preview | Template |
 | --- | :---: | --- |
@@ -446,14 +386,8 @@
 
 </details>
 
----
-
-## 📁 SCIENCE_AND_PHYSICS
-
-<a href="https://github.com/vinaydm416/html-2-vid/tree/main/SCIENCE_AND_PHYSICS" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/SCIENCE__AND__PHYSICS-40-ff69b4?style=for-the-badge" alt="SCIENCE_AND_PHYSICS" /></a>
-
 <details>
-<summary><b>📁 SCIENCE_AND_PHYSICS (40)</b></summary>
+<summary>📁 <strong>SCIENCE_AND_PHYSICS</strong> (40)</summary>
 
 | # | Preview | Template |
 | --- | :---: | --- |
@@ -500,14 +434,8 @@
 
 </details>
 
----
-
-## 📁 SELF_HELP_AND_BOOKS
-
-<a href="https://github.com/vinaydm416/html-2-vid/tree/main/SELF_HELP_AND_BOOKS" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/SELF__HELP__AND__BOOKS-25-informational?style=for-the-badge" alt="SELF_HELP_AND_BOOKS" /></a>
-
 <details>
-<summary><b>📁 SELF_HELP_AND_BOOKS (25)</b></summary>
+<summary>📁 <strong>SELF_HELP_AND_BOOKS</strong> (25)</summary>
 
 | # | Preview | Template |
 | --- | :---: | --- |
@@ -539,14 +467,8 @@
 
 </details>
 
----
-
-## 🎭 STORIES_AND_ART
-
-<a href="https://github.com/vinaydm416/html-2-vid/tree/main/STORIES_AND_ART" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/STORIES__AND__ART-19-ff69b4?style=for-the-badge" alt="STORIES_AND_ART" /></a>
-
 <details>
-<summary><b>🎭 STORIES_AND_ART (19)</b></summary>
+<summary>🎭 <strong>STORIES_AND_ART</strong> (19)</summary>
 
 | # | Preview | Template |
 | --- | :---: | --- |
