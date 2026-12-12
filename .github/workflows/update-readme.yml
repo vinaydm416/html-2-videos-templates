@@ -120,21 +120,10 @@ jobs:
           ])
 
           for sec in sections:
-              icon, color = sec_meta[sec]
+              icon, _ = sec_meta[sec]
               sec_upper = sec.upper()
-              enc = urllib.parse.quote(sec)
-              folder_badge = ext_link(
-                  f'https://github.com/vinaydm416/html-2-vid/tree/main/{enc}',
-                  f'<img src="{make_badge(sec_upper, len(groups[sec]), color, "for-the-badge")}" alt="{html.escape(sec_upper)}" />',
-              )
-              lines.append('---')
-              lines.append('')
-              lines.append(f'## {icon} {sec_upper}')
-              lines.append('')
-              lines.append(folder_badge)
-              lines.append('')
               lines.append('<details>')
-              lines.append(f'<summary><b>{icon} {sec_upper} ({len(groups[sec])})</b></summary>')
+              lines.append(f'<summary>{icon} <strong>{html.escape(sec_upper)}</strong> ({len(groups[sec])})</summary>')
               lines.append('')
               sub_groups = defaultdict(list)
               for rel in groups[sec]:
