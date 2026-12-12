@@ -2,6 +2,10 @@ name: Generate HTML Preview Thumbnails
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '**/*.html'
 
 permissions:
   contents: write
